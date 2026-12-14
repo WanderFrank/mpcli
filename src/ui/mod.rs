@@ -2,6 +2,7 @@ pub mod detail;
 pub mod feed;
 pub mod filters;
 pub mod login;
+pub mod logout;
 pub mod refresh;
 pub mod themes;
 pub mod widgets;
@@ -24,6 +25,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
             if app.refresh_picker_open {
                 refresh::draw(frame, app);
+            }
+            if app.logout_confirm_open {
+                logout::draw(frame, app);
             }
         }
     }

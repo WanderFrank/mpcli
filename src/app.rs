@@ -126,6 +126,8 @@ pub struct App {
     pub refresh_picker_open: bool,
     pub refresh_selected: usize,
 
+    pub logout_confirm_open: bool,
+
     pub detail: Option<EntityDetail>,
     /// Cursor line index inside the detail card (not a blind viewport offset).
     pub detail_scroll: u16,
@@ -175,6 +177,7 @@ impl App {
             theme_selected: 0,
             refresh_picker_open: false,
             refresh_selected: 0,
+            logout_confirm_open: false,
             detail: None,
             detail_scroll: 0,
             detail_line_count: 0,
@@ -221,6 +224,10 @@ impl App {
         match self.screen {
             Screen::Login => self.on_login_key(key),
             Screen::Detail => self.on_detail_key(key),
+            Screen::Feed if self.logout_confirm_open => {
+                self.on_logout_confirm_key(key);
+                None
+            }
             Screen::Feed if self.theme_picker_open => {
                 self.on_theme_picker_key(key);
                 None
@@ -319,6 +326,10 @@ impl App {
             }
             KeyCode::Esc => {
                 self.should_quit = true;
+                None
+            }
+            KeyCode::Char('L') => {
+                self.open_logout_confirm();
                 None
             }
             KeyCode::Char('f') => self.open_filter_picker(),
@@ -548,9 +559,35 @@ impl App {
         self.update_status_bar();
     }
 
+    fn open_logout_confirm(&mut self) {
+        self.filter_picker_open = false;
+        self.theme_picker_open = false;
+        self.refresh_picker_open = false;
+        self.logout_confirm_open = true;
+    }
+
+    fn on_logout_confirm_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                self.logout_confirm_open = false;
+                self.logout();
+            }
+            KeyCode::Esc
+            | KeyCode::Char('n')
+            | KeyCode::Char('N')
+            | KeyCode::Char('q')
+            | KeyCode::Char('L') => {
+                self.logout_confirm_open = false;
+                self.update_status_bar();
+            }
+            _ => {}
+        }
+    }
+
     fn open_theme_picker(&mut self) {
         self.filter_picker_open = false;
         self.refresh_picker_open = false;
+        self.logout_confirm_open = false;
         self.theme_picker_open = true;
         self.sync_theme_selection();
     }
@@ -592,6 +629,7 @@ impl App {
     fn open_refresh_picker(&mut self) {
         self.filter_picker_open = false;
         self.theme_picker_open = false;
+        self.logout_confirm_open = false;
         self.refresh_picker_open = true;
         self.sync_refresh_selection();
     }
@@ -634,6 +672,7 @@ impl App {
     fn open_filter_picker(&mut self) -> Option<Job> {
         self.theme_picker_open = false;
         self.refresh_picker_open = false;
+        self.logout_confirm_open = false;
         self.filter_picker_open = true;
         self.sync_filter_selection();
         if self.filters.is_empty() && !self.filters_loading {
@@ -743,6 +782,7 @@ impl App {
             || self.filter_picker_open
             || self.theme_picker_open
             || self.refresh_picker_open
+            || self.logout_confirm_open
         {
             return None;
         }
@@ -780,6 +820,7 @@ impl App {
             || self.filter_picker_open
             || self.theme_picker_open
             || self.refresh_picker_open
+            || self.logout_confirm_open
         {
             return None;
         }
@@ -802,7 +843,7 @@ impl App {
         let theme = self.config.color_theme.label();
         let refresh = self.config.refresh_interval.label();
         self.status = format!(
-            "[{filter}] · {count} · {layout} · {theme} · авто {refresh} · Enter · o · f · t · a · v · r · q"
+            "[{filter}] · {count} · {layout} · {theme} · авто {refresh} · Enter · o · f · t · a · v · r · L выход · q"
         );
     }
 
@@ -1027,14 +1068,49 @@ impl App {
         }
     }
 
+    fn logout(&mut self) {
+        self.reset_session();
+        self.login_error = None;
+        self.status = "Вы вышли из аккаунта".into();
+    }
+
     fn force_relogin(&mut self, message: String) {
+        self.reset_session();
+        self.login_error = Some(message);
+    }
+
+    fn reset_session(&mut self) {
         self.config.clear_tokens();
         let _ = self.config.save();
+        self.items.clear();
+        self.selected = 0;
+        self.has_more = false;
+        self.loading = false;
+        self.loading_more = false;
+        self.last_refresh = None;
+        self.filters.clear();
+        self.filter_selected = 0;
         self.filter_picker_open = false;
+        self.filters_loading = false;
         self.theme_picker_open = false;
         self.refresh_picker_open = false;
+        self.logout_confirm_open = false;
+        self.detail = None;
+        self.detail_scroll = 0;
+        self.detail_line_count = 0;
+        self.detail_view_height = 0;
+        self.detail_loading = false;
+        self.detail_comments_loading = false;
+        self.login_host = self.config.host.clone();
+        self.login_username.clear();
+        self.login_password.clear();
+        self.login_busy = false;
+        self.login_field = if self.login_host.is_empty() {
+            LoginField::Host
+        } else {
+            LoginField::Username
+        };
         self.screen = Screen::Login;
-        self.login_error = Some(message);
     }
 }
 
