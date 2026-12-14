@@ -16,7 +16,12 @@ use crate::app::{App, Screen};
 pub fn draw(frame: &mut Frame, app: &mut App) {
     match app.screen {
         Screen::Login => login::draw(frame, app),
-        Screen::Detail => detail::draw(frame, app),
+        Screen::Detail => {
+            detail::draw(frame, app);
+            if app.theme_picker_open {
+                themes::draw(frame, app);
+            }
+        }
         Screen::Feed => {
             feed::draw(frame, app);
             if app.filter_picker_open {
@@ -37,6 +42,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
         Screen::Chats => {
             chats::draw(frame, app);
+            if app.theme_picker_open {
+                themes::draw(frame, app);
+            }
             if app.logout_confirm_open {
                 logout::draw(frame, app);
             }

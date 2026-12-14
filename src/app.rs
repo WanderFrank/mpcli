@@ -293,6 +293,10 @@ impl App {
 
         match self.screen {
             Screen::Login => self.on_login_key(key),
+            Screen::Feed | Screen::Chats | Screen::Detail if self.theme_picker_open => {
+                self.on_theme_picker_key(crate::keys::map_cmd_key(key));
+                None
+            }
             Screen::Detail => self.on_detail_key(crate::keys::map_cmd_key(key)),
             Screen::Feed | Screen::Chats if self.logout_confirm_open => {
                 self.on_logout_confirm_key(crate::keys::map_cmd_key(key));
@@ -300,10 +304,6 @@ impl App {
             }
             // Free-text search: do not remap typed characters.
             Screen::Feed if self.feed_search_open => self.on_feed_search_key(key),
-            Screen::Feed if self.theme_picker_open => {
-                self.on_theme_picker_key(crate::keys::map_cmd_key(key));
-                None
-            }
             Screen::Feed if self.refresh_picker_open => {
                 self.on_refresh_picker_key(crate::keys::map_cmd_key(key));
                 None
@@ -491,6 +491,10 @@ impl App {
             }
             KeyCode::Char('/') => {
                 self.open_chat_search();
+                None
+            }
+            KeyCode::Char('t') => {
+                self.open_theme_picker();
                 None
             }
             KeyCode::Char('r') => self.refresh_chats_job(),
@@ -692,6 +696,10 @@ impl App {
                 self.open_detail_in_browser();
                 None
             }
+            KeyCode::Char('t') => {
+                self.open_theme_picker();
+                None
+            }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.move_detail_cursor(1);
                 self.maybe_load_more_comments()
@@ -849,6 +857,7 @@ impl App {
         self.refresh_picker_open = false;
         self.logout_confirm_open = false;
         self.feed_search_open = false;
+        self.chat_search_open = false;
         self.theme_picker_open = true;
         self.sync_theme_selection();
     }
@@ -864,8 +873,7 @@ impl App {
         use crate::theme::ColorTheme;
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t') => {
-                self.theme_picker_open = false;
-                self.update_status_bar();
+                self.close_theme_picker();
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.theme_selected = (self.theme_selected + 1).min(ColorTheme::ALL.len() - 1);
@@ -880,10 +888,18 @@ impl App {
                     self.config.color_theme = theme;
                     let _ = self.config.save();
                 }
-                self.theme_picker_open = false;
-                self.update_status_bar();
+                self.close_theme_picker();
             }
             _ => {}
+        }
+    }
+
+    fn close_theme_picker(&mut self) {
+        self.theme_picker_open = false;
+        match self.screen {
+            Screen::Detail => self.update_detail_status(),
+            Screen::Chats => self.update_chats_status_bar(),
+            _ => self.update_status_bar(),
         }
     }
 
