@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::api::client::MegaplanClient;
-use crate::api::entity::EntityDetail;
+use crate::api::entity::{CommentsPage, EntityDetail};
 use crate::api::feed::FeedPage;
 use crate::api::types::{EntityLink, Notification, NotificationFilter};
 use crate::api::ApiError;
@@ -49,6 +49,11 @@ pub enum Job {
     LoadEntity {
         entity: EntityRef,
     },
+    LoadMoreComments {
+        content_type: String,
+        id: String,
+        page_after: EntityLink,
+    },
 }
 
 #[derive(Debug)]
@@ -77,6 +82,14 @@ pub enum JobResult {
         refreshed: Option<Config>,
     },
     EntityErr {
+        message: String,
+        need_login: bool,
+    },
+    CommentsMoreOk {
+        page: CommentsPage,
+        refreshed: Option<Config>,
+    },
+    CommentsMoreErr {
         message: String,
         need_login: bool,
     },
@@ -119,6 +132,7 @@ pub struct App {
     /// Visible height of the detail body — for PageUp/PageDown.
     pub detail_view_height: u16,
     pub detail_loading: bool,
+    pub detail_comments_loading: bool,
 }
 
 impl App {
@@ -162,6 +176,7 @@ impl App {
             detail_line_count: 0,
             detail_view_height: 0,
             detail_loading: false,
+            detail_comments_loading: false,
         }
     }
 
@@ -357,6 +372,7 @@ impl App {
         self.detail_line_count = 0;
         self.detail_view_height = 0;
         self.detail_loading = true;
+        self.detail_comments_loading = false;
         self.screen = Screen::Detail;
         self.status = format!("Загрузка {} #{}…", entity.content_type, entity.id);
         Some(Job::LoadEntity { entity })
@@ -387,6 +403,7 @@ impl App {
                 self.screen = Screen::Feed;
                 self.detail = None;
                 self.detail_loading = false;
+                self.detail_comments_loading = false;
                 self.detail_scroll = 0;
                 self.detail_line_count = 0;
                 self.detail_view_height = 0;
@@ -399,7 +416,7 @@ impl App {
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.move_detail_cursor(1);
-                None
+                self.maybe_load_more_comments()
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.move_detail_cursor(-1);
@@ -408,7 +425,7 @@ impl App {
             KeyCode::PageDown => {
                 let step = self.detail_page_step() as i32;
                 self.move_detail_cursor(step);
-                None
+                self.maybe_load_more_comments()
             }
             KeyCode::PageUp => {
                 let step = self.detail_page_step() as i32;
@@ -423,10 +440,39 @@ impl App {
             KeyCode::End => {
                 self.detail_scroll = self.detail_max_cursor();
                 self.update_detail_status();
-                None
+                self.maybe_load_more_comments()
             }
             _ => None,
         }
+    }
+
+    fn maybe_load_more_comments(&mut self) -> Option<Job> {
+        let detail = self.detail.as_ref()?;
+        if !detail.comments_has_more || self.detail_comments_loading || self.detail_loading {
+            return None;
+        }
+        let near_end = self.detail_scroll as u32 + self.detail_view_height as u32 + 3
+            >= self.detail_line_count as u32;
+        if !near_end {
+            return None;
+        }
+        let last = detail.comments.last()?;
+        let page_after = EntityLink {
+            content_type: "Comment".into(),
+            id: last.id.clone(),
+        };
+        let content_type = detail.content_type.clone();
+        let id = detail.id.clone();
+        self.detail_comments_loading = true;
+        self.status = format!(
+            "{} · догрузка комментариев…",
+            detail.title
+        );
+        Some(Job::LoadMoreComments {
+            content_type,
+            id,
+            page_after,
+        })
     }
 
     fn detail_max_cursor(&self) -> u16 {
@@ -450,8 +496,17 @@ impl App {
         };
         let total = self.detail_line_count.max(1);
         let line = (self.detail_scroll + 1).min(total);
+        let more = if detail.comments_has_more {
+            if self.detail_comments_loading {
+                " · +комм…"
+            } else {
+                " · +комм ↓"
+            }
+        } else {
+            ""
+        };
         self.status = format!(
-            "{} · {} комм. · строка {line}/{total} · j/k курсор · o браузер · Esc назад",
+            "{} · {} комм.{more} · строка {line}/{total} · j/k курсор · o браузер · Esc назад",
             detail.title,
             detail.comments.len()
         );
@@ -838,6 +893,7 @@ impl App {
                     let _ = self.config.save();
                 }
                 self.detail_loading = false;
+                self.detail_comments_loading = false;
                 self.detail_scroll = 0;
                 self.detail_line_count = 0;
                 self.detail = Some(detail);
@@ -850,12 +906,43 @@ impl App {
                 need_login,
             } => {
                 self.detail_loading = false;
+                self.detail_comments_loading = false;
                 self.status = message.clone();
                 if need_login {
                     self.force_relogin(message);
                 } else {
                     self.screen = Screen::Feed;
                     self.detail = None;
+                }
+                None
+            }
+            JobResult::CommentsMoreOk { page, refreshed } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.detail_comments_loading = false;
+                if let Some(detail) = self.detail.as_mut() {
+                    let existing: std::collections::HashSet<_> =
+                        detail.comments.iter().map(|c| c.id.clone()).collect();
+                    for c in page.items {
+                        if !existing.contains(&c.id) {
+                            detail.comments.push(c);
+                        }
+                    }
+                    detail.comments_has_more = page.has_more;
+                }
+                self.update_detail_status();
+                None
+            }
+            JobResult::CommentsMoreErr {
+                message,
+                need_login,
+            } => {
+                self.detail_comments_loading = false;
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
                 }
                 None
             }
@@ -920,6 +1007,24 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                 need_login: true,
             },
             Err(e) => JobResult::EntityErr {
+                message: format_err(e),
+                need_login: false,
+            },
+        },
+        Job::LoadMoreComments {
+            content_type,
+            id,
+            page_after,
+        } => match client
+            .entity_comments(cfg, &content_type, &id, Some(&page_after))
+            .await
+        {
+            Ok((page, refreshed)) => JobResult::CommentsMoreOk { page, refreshed },
+            Err(ApiError::Unauthorized) => JobResult::CommentsMoreErr {
+                message: "Сессия истекла — войдите снова".into(),
+                need_login: true,
+            },
+            Err(e) => JobResult::CommentsMoreErr {
                 message: format_err(e),
                 need_login: false,
             },

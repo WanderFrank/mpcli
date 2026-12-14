@@ -125,15 +125,20 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
     }
 
     lines.push(Line::from(""));
+    let comments_title = if detail.comments_has_more {
+        format!("Комментарии ({}+)", detail.comments.len())
+    } else {
+        format!("Комментарии ({})", detail.comments.len())
+    };
     lines.push(Line::from(Span::styled(
-        format!("Комментарии ({})", detail.comments.len()),
+        comments_title,
         Style::default()
             .fg(palette.meta_fg)
             .add_modifier(Modifier::BOLD),
     )));
     lines.push(separator(width, palette));
 
-    if detail.comments.is_empty() {
+    if detail.comments.is_empty() && !detail.comments_has_more {
         lines.push(Line::from(Span::styled(
             "Комментариев нет",
             Style::default().fg(palette.hint),
@@ -199,6 +204,13 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
                     )));
                 }
             }
+        }
+        if detail.comments_has_more {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "… ещё комментарии — листайте вниз",
+                Style::default().fg(palette.hint),
+            )));
         }
     }
 

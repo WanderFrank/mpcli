@@ -3,7 +3,7 @@ use reqwest::Client;
 use crate::config::Config;
 
 use super::auth::{self, normalize_host};
-use super::entity::{self, EntityDetail};
+use super::entity::{self, CommentsPage, EntityDetail};
 use super::feed::{self, FeedPage};
 use super::filters;
 use super::types::{EntityLink, NotificationFilter};
@@ -132,6 +132,42 @@ impl MegaplanClient {
                 )
                 .await?;
                 Ok((detail, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn entity_comments(
+        &self,
+        cfg: &Config,
+        content_type: &str,
+        id: &str,
+        page_after: Option<&EntityLink>,
+    ) -> Result<(CommentsPage, Option<Config>), ApiError> {
+        let segment = entity::api_segment(content_type);
+        match entity::fetch_comments(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            &segment,
+            id,
+            page_after,
+        )
+        .await
+        {
+            Ok(page) => Ok((page, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let page = entity::fetch_comments(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    &segment,
+                    id,
+                    page_after,
+                )
+                .await?;
+                Ok((page, Some(refreshed)))
             }
             Err(e) => Err(e),
         }

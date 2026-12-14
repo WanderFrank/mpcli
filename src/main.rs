@@ -92,6 +92,9 @@ fn dispatch(app: &mut App, job: Job, job_tx: &mpsc::UnboundedSender<JobResult>) 
         Job::LoadEntity { .. } => {
             app.detail_loading = true;
         }
+        Job::LoadMoreComments { .. } => {
+            app.detail_comments_loading = true;
+        }
         Job::Login { .. } => {
             app.login_busy = true;
         }
