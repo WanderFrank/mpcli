@@ -3,10 +3,12 @@ use reqwest::Client;
 use crate::config::Config;
 
 use super::auth::{self, normalize_host};
+use super::entity::{self, EntityDetail};
 use super::feed::{self, FeedPage};
 use super::filters;
 use super::types::{EntityLink, NotificationFilter};
 use super::ApiError;
+use crate::url::EntityRef;
 
 #[derive(Clone)]
 pub struct MegaplanClient {
@@ -108,6 +110,28 @@ impl MegaplanClient {
                 )
                 .await?;
                 Ok((page, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn entity_detail(
+        &self,
+        cfg: &Config,
+        entity: &EntityRef,
+    ) -> Result<(EntityDetail, Option<Config>), ApiError> {
+        match entity::fetch_entity_detail(&self.http, &cfg.host, &cfg.access_token, entity).await {
+            Ok(detail) => Ok((detail, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let detail = entity::fetch_entity_detail(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    entity,
+                )
+                .await?;
+                Ok((detail, Some(refreshed)))
             }
             Err(e) => Err(e),
         }

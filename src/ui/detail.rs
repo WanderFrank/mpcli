@@ -1,0 +1,182 @@
+use chrono::{DateTime, Local};
+use ratatui::prelude::*;
+use ratatui::widgets::Paragraph;
+use textwrap::{wrap, Options};
+
+use crate::api::entity::EntityDetail;
+use crate::app::App;
+use crate::theme::Palette;
+use crate::ui::widgets::{status_line, title_block};
+
+pub fn draw(frame: &mut Frame, app: &App) {
+    let palette = app.palette();
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .split(frame.area());
+
+    if app.detail_loading && app.detail.is_none() {
+        let block = title_block("Карточка · загрузка…", palette);
+        frame.render_widget(block, chunks[0]);
+        frame.render_widget(status_line(&app.status, palette), chunks[1]);
+        return;
+    }
+
+    let Some(detail) = &app.detail else {
+        let block = title_block("Карточка", palette);
+        frame.render_widget(block, chunks[0]);
+        frame.render_widget(status_line(&app.status, palette), chunks[1]);
+        return;
+    };
+
+    let title = format!(
+        "{} #{} · {}",
+        detail.content_type, detail.id, detail.title
+    );
+    let block = title_block(&title, palette);
+    let inner = block.inner(chunks[0]);
+    frame.render_widget(block, chunks[0]);
+
+    let width = inner.width.max(20) as usize;
+    let lines = build_lines(detail, width, palette);
+    let max_scroll = lines.len().saturating_sub(inner.height as usize) as u16;
+    let scroll = app.detail_scroll.min(max_scroll);
+
+    let paragraph = Paragraph::new(lines).scroll((scroll, 0));
+    frame.render_widget(paragraph, inner);
+    frame.render_widget(status_line(&app.status, palette), chunks[1]);
+}
+
+fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+
+    lines.push(Line::from(Span::styled(
+        detail.title.clone(),
+        Style::default()
+            .fg(palette.sender_fg)
+            .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+
+    lines.push(Line::from(Span::styled(
+        "Описание",
+        Style::default()
+            .fg(palette.meta_fg)
+            .add_modifier(Modifier::BOLD),
+    )));
+    if detail.description.trim().is_empty() {
+        lines.push(Line::from(Span::styled(
+            "—",
+            Style::default().fg(palette.hint),
+        )));
+    } else {
+        for part in wrap_plain(&detail.description, width) {
+            lines.push(Line::from(Span::styled(
+                part,
+                Style::default().fg(palette.content_fg),
+            )));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!("Комментарии ({})", detail.comments.len()),
+        Style::default()
+            .fg(palette.meta_fg)
+            .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(separator(width, palette));
+
+    if detail.comments.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "Комментариев нет",
+            Style::default().fg(palette.hint),
+        )));
+    } else {
+        for (i, c) in detail.comments.iter().enumerate() {
+            if i > 0 {
+                lines.push(separator(width, palette));
+            }
+            let author = if c.author.is_empty() {
+                "—"
+            } else {
+                c.author.as_str()
+            };
+            let attach_mark = if c.attaches_count > 0 {
+                format!(" · 📎 {}", c.attaches_count)
+            } else {
+                String::new()
+            };
+            let meta = format!("{} · {}{}", author, format_time(&c.time), attach_mark);
+            lines.push(Line::from(Span::styled(
+                meta,
+                Style::default()
+                    .fg(palette.sender_fg)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            if c.text.trim().is_empty() && c.attaches_count == 0 {
+                lines.push(Line::from(Span::styled(
+                    "(пусто)",
+                    Style::default().fg(palette.hint),
+                )));
+            } else if !c.text.trim().is_empty() {
+                for part in wrap_plain(&c.text, width) {
+                    lines.push(Line::from(Span::styled(
+                        part,
+                        Style::default().fg(palette.content_fg),
+                    )));
+                }
+            }
+            if c.attaches_count > 0 {
+                if !c.attach_names.is_empty() {
+                    for name in &c.attach_names {
+                        lines.push(Line::from(Span::styled(
+                            format!("  📎 {name}"),
+                            Style::default().fg(palette.meta_fg),
+                        )));
+                    }
+                    let extra = c.attaches_count.saturating_sub(c.attach_names.len() as u64);
+                    if extra > 0 {
+                        lines.push(Line::from(Span::styled(
+                            format!("  📎 …и ещё {extra}"),
+                            Style::default().fg(palette.hint),
+                        )));
+                    }
+                } else {
+                    lines.push(Line::from(Span::styled(
+                        format!("  📎 вложений: {}", c.attaches_count),
+                        Style::default().fg(palette.meta_fg),
+                    )));
+                }
+            }
+        }
+    }
+
+    lines
+}
+
+fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+    let opts = Options::new(width.max(8)).break_words(true);
+    wrap(text, &opts)
+        .into_iter()
+        .map(|c| c.into_owned())
+        .collect()
+}
+
+fn separator(width: usize, palette: Palette) -> Line<'static> {
+    let w = width.min(40);
+    Line::from(Span::styled(
+        "─".repeat(w),
+        Style::default().fg(palette.border),
+    ))
+}
+
+fn format_time(raw: &str) -> String {
+    if raw.is_empty() {
+        return "—".into();
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        return dt.with_timezone(&Local).format("%d.%m.%Y %H:%M").to_string();
+    }
+    raw.chars().take(19).collect()
+}

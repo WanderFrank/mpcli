@@ -89,6 +89,9 @@ fn dispatch(app: &mut App, job: Job, job_tx: &mpsc::UnboundedSender<JobResult>) 
         Job::LoadFilters => {
             app.filters_loading = true;
         }
+        Job::LoadEntity { .. } => {
+            app.detail_loading = true;
+        }
         Job::Login { .. } => {
             app.login_busy = true;
         }

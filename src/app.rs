@@ -3,10 +3,12 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::api::client::MegaplanClient;
+use crate::api::entity::EntityDetail;
 use crate::api::feed::FeedPage;
 use crate::api::types::{EntityLink, Notification, NotificationFilter};
 use crate::api::ApiError;
 use crate::config::Config;
+use crate::url::EntityRef;
 
 pub const PAGE_LIMIT: u32 = 50;
 pub const AUTO_REFRESH: Duration = Duration::from_secs(30);
@@ -15,6 +17,7 @@ pub const AUTO_REFRESH: Duration = Duration::from_secs(30);
 pub enum Screen {
     Login,
     Feed,
+    Detail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +46,9 @@ pub enum Job {
         kind: FeedLoadKind,
         page_after: Option<EntityLink>,
     },
+    LoadEntity {
+        entity: EntityRef,
+    },
 }
 
 #[derive(Debug)]
@@ -63,6 +69,14 @@ pub enum JobResult {
         refreshed: Option<Config>,
     },
     FeedErr {
+        message: String,
+        need_login: bool,
+    },
+    EntityOk {
+        detail: EntityDetail,
+        refreshed: Option<Config>,
+    },
+    EntityErr {
         message: String,
         need_login: bool,
     },
@@ -96,6 +110,10 @@ pub struct App {
 
     pub theme_picker_open: bool,
     pub theme_selected: usize,
+
+    pub detail: Option<EntityDetail>,
+    pub detail_scroll: u16,
+    pub detail_loading: bool,
 }
 
 impl App {
@@ -134,6 +152,9 @@ impl App {
             filters_loading: false,
             theme_picker_open: false,
             theme_selected: 0,
+            detail: None,
+            detail_scroll: 0,
+            detail_loading: false,
         }
     }
 
@@ -173,6 +194,7 @@ impl App {
 
         match self.screen {
             Screen::Login => self.on_login_key(key),
+            Screen::Detail => self.on_detail_key(key),
             Screen::Feed if self.theme_picker_open => {
                 self.on_theme_picker_key(key);
                 None
@@ -279,7 +301,8 @@ impl App {
                 None
             }
             KeyCode::Char('r') => self.refresh_job(),
-            KeyCode::Enter | KeyCode::Char('o') => {
+            KeyCode::Enter => self.open_selected_entity(),
+            KeyCode::Char('b') | KeyCode::Char('o') => {
                 self.open_selected_in_browser();
                 None
             }
@@ -313,6 +336,23 @@ impl App {
         }
     }
 
+    fn open_selected_entity(&mut self) -> Option<Job> {
+        let Some(item) = self.items.get(self.selected) else {
+            self.status = "Нет выбранного уведомления".into();
+            return None;
+        };
+        let Some(entity) = item.subject_ref() else {
+            self.status = "У уведомления нет связанной сущности".into();
+            return None;
+        };
+        self.detail = None;
+        self.detail_scroll = 0;
+        self.detail_loading = true;
+        self.screen = Screen::Detail;
+        self.status = format!("Загрузка {} #{}…", entity.content_type, entity.id);
+        Some(Job::LoadEntity { entity })
+    }
+
     fn open_selected_in_browser(&mut self) {
         let Some(item) = self.items.get(self.selected) else {
             self.status = "Нет выбранного уведомления".into();
@@ -329,6 +369,44 @@ impl App {
             Err(e) => {
                 self.status = e;
             }
+        }
+    }
+
+    fn on_detail_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => {
+                self.screen = Screen::Feed;
+                self.detail = None;
+                self.detail_loading = false;
+                self.detail_scroll = 0;
+                self.update_status_bar();
+                None
+            }
+            KeyCode::Char('b') | KeyCode::Char('o') => {
+                self.open_selected_in_browser();
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.detail_scroll = self.detail_scroll.saturating_add(1);
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.detail_scroll = self.detail_scroll.saturating_sub(1);
+                None
+            }
+            KeyCode::PageDown => {
+                self.detail_scroll = self.detail_scroll.saturating_add(10);
+                None
+            }
+            KeyCode::PageUp => {
+                self.detail_scroll = self.detail_scroll.saturating_sub(10);
+                None
+            }
+            KeyCode::Home => {
+                self.detail_scroll = 0;
+                None
+            }
+            _ => None,
         }
     }
 
@@ -521,6 +599,7 @@ impl App {
             || self.loading
             || self.loading_more
             || self.login_busy
+            || self.detail_loading
             || self.filter_picker_open
             || self.theme_picker_open
         {
@@ -542,8 +621,9 @@ impl App {
         let filter = self.current_filter_title();
         let layout = self.config.feed_layout.label();
         let theme = self.config.color_theme.label();
-        self.status =
-            format!("[{filter}] · {count} · {layout} · {theme} · Enter открыть · f · t · v · r · q");
+        self.status = format!(
+            "[{filter}] · {count} · {layout} · {theme} · Enter карточка · b браузер · f · t · v · r · q"
+        );
     }
 
     pub fn apply_result(&mut self, result: JobResult) -> Option<Job> {
@@ -705,6 +785,35 @@ impl App {
                 }
                 None
             }
+            JobResult::EntityOk { detail, refreshed } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.detail_loading = false;
+                let comments = detail.comments.len();
+                self.status = format!(
+                    "{} · {} комм. · j/k скролл · b браузер · Esc назад",
+                    detail.title, comments
+                );
+                self.detail = Some(detail);
+                self.screen = Screen::Detail;
+                None
+            }
+            JobResult::EntityErr {
+                message,
+                need_login,
+            } => {
+                self.detail_loading = false;
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                } else {
+                    self.screen = Screen::Feed;
+                    self.detail = None;
+                }
+                None
+            }
         }
     }
 
@@ -759,6 +868,17 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                 },
             }
         }
+        Job::LoadEntity { entity } => match client.entity_detail(cfg, &entity).await {
+            Ok((detail, refreshed)) => JobResult::EntityOk { detail, refreshed },
+            Err(ApiError::Unauthorized) => JobResult::EntityErr {
+                message: "Сессия истекла — войдите снова".into(),
+                need_login: true,
+            },
+            Err(e) => JobResult::EntityErr {
+                message: format_err(e),
+                need_login: false,
+            },
+        },
     }
 }
 

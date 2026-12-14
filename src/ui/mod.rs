@@ -1,3 +1,4 @@
+pub mod detail;
 pub mod feed;
 pub mod filters;
 pub mod login;
@@ -11,6 +12,7 @@ use crate::app::{App, Screen};
 pub fn draw(frame: &mut Frame, app: &App) {
     match app.screen {
         Screen::Login => login::draw(frame, app),
+        Screen::Detail => detail::draw(frame, app),
         Screen::Feed => {
             feed::draw(frame, app);
             if app.filter_picker_open {

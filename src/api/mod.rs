@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod client;
+pub mod entity;
 pub mod feed;
 pub mod filters;
 pub mod types;
