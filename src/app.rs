@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -11,7 +11,6 @@ use crate::config::Config;
 use crate::url::EntityRef;
 
 pub const PAGE_LIMIT: u32 = 50;
-pub const AUTO_REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -124,6 +123,9 @@ pub struct App {
     pub theme_picker_open: bool,
     pub theme_selected: usize,
 
+    pub refresh_picker_open: bool,
+    pub refresh_selected: usize,
+
     pub detail: Option<EntityDetail>,
     /// Cursor line index inside the detail card (not a blind viewport offset).
     pub detail_scroll: u16,
@@ -171,6 +173,8 @@ impl App {
             filters_loading: false,
             theme_picker_open: false,
             theme_selected: 0,
+            refresh_picker_open: false,
+            refresh_selected: 0,
             detail: None,
             detail_scroll: 0,
             detail_line_count: 0,
@@ -219,6 +223,10 @@ impl App {
             Screen::Detail => self.on_detail_key(key),
             Screen::Feed if self.theme_picker_open => {
                 self.on_theme_picker_key(key);
+                None
+            }
+            Screen::Feed if self.refresh_picker_open => {
+                self.on_refresh_picker_key(key);
                 None
             }
             Screen::Feed if self.filter_picker_open => self.on_filter_picker_key(key),
@@ -316,6 +324,10 @@ impl App {
             KeyCode::Char('f') => self.open_filter_picker(),
             KeyCode::Char('t') => {
                 self.open_theme_picker();
+                None
+            }
+            KeyCode::Char('a') => {
+                self.open_refresh_picker();
                 None
             }
             KeyCode::Char('v') => {
@@ -538,6 +550,7 @@ impl App {
 
     fn open_theme_picker(&mut self) {
         self.filter_picker_open = false;
+        self.refresh_picker_open = false;
         self.theme_picker_open = true;
         self.sync_theme_selection();
     }
@@ -576,8 +589,51 @@ impl App {
         }
     }
 
+    fn open_refresh_picker(&mut self) {
+        self.filter_picker_open = false;
+        self.theme_picker_open = false;
+        self.refresh_picker_open = true;
+        self.sync_refresh_selection();
+    }
+
+    fn sync_refresh_selection(&mut self) {
+        self.refresh_selected = crate::config::RefreshInterval::ALL
+            .iter()
+            .position(|i| *i == self.config.refresh_interval)
+            .unwrap_or(0);
+    }
+
+    fn on_refresh_picker_key(&mut self, key: KeyEvent) {
+        use crate::config::RefreshInterval;
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('a') => {
+                self.refresh_picker_open = false;
+                self.update_status_bar();
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.refresh_selected =
+                    (self.refresh_selected + 1).min(RefreshInterval::ALL.len() - 1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.refresh_selected = self.refresh_selected.saturating_sub(1);
+            }
+            KeyCode::Home => self.refresh_selected = 0,
+            KeyCode::End => self.refresh_selected = RefreshInterval::ALL.len() - 1,
+            KeyCode::Enter => {
+                if let Some(interval) = RefreshInterval::ALL.get(self.refresh_selected).copied() {
+                    self.config.refresh_interval = interval;
+                    let _ = self.config.save();
+                }
+                self.refresh_picker_open = false;
+                self.update_status_bar();
+            }
+            _ => {}
+        }
+    }
+
     fn open_filter_picker(&mut self) -> Option<Job> {
         self.theme_picker_open = false;
+        self.refresh_picker_open = false;
         self.filter_picker_open = true;
         self.sync_filter_selection();
         if self.filters.is_empty() && !self.filters_loading {
@@ -686,6 +742,7 @@ impl App {
             || self.login_busy
             || self.filter_picker_open
             || self.theme_picker_open
+            || self.refresh_picker_open
         {
             return None;
         }
@@ -722,11 +779,13 @@ impl App {
             || self.detail_loading
             || self.filter_picker_open
             || self.theme_picker_open
+            || self.refresh_picker_open
         {
             return None;
         }
+        let interval = self.config.refresh_interval.duration();
         let due = match self.last_refresh {
-            Some(t) => t.elapsed() >= AUTO_REFRESH,
+            Some(t) => t.elapsed() >= interval,
             None => false,
         };
         if due {
@@ -741,8 +800,9 @@ impl App {
         let filter = self.current_filter_title();
         let layout = self.config.feed_layout.label();
         let theme = self.config.color_theme.label();
+        let refresh = self.config.refresh_interval.label();
         self.status = format!(
-            "[{filter}] · {count} · {layout} · {theme} · Enter карточка · o браузер · f · t · v · r · q"
+            "[{filter}] · {count} · {layout} · {theme} · авто {refresh} · Enter · o · f · t · a · v · r · q"
         );
     }
 
@@ -972,6 +1032,7 @@ impl App {
         let _ = self.config.save();
         self.filter_picker_open = false;
         self.theme_picker_open = false;
+        self.refresh_picker_open = false;
         self.screen = Screen::Login;
         self.login_error = Some(message);
     }

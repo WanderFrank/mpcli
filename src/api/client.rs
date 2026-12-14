@@ -42,6 +42,7 @@ impl MegaplanClient {
             },
             feed_layout: previous.feed_layout,
             color_theme: previous.color_theme,
+            refresh_interval: previous.refresh_interval,
         })
     }
 
@@ -59,6 +60,7 @@ impl MegaplanClient {
             filter_id: cfg.filter_id.clone(),
             feed_layout: cfg.feed_layout,
             color_theme: cfg.color_theme,
+            refresh_interval: cfg.refresh_interval,
         })
     }
 

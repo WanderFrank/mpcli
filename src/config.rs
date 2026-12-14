@@ -31,6 +31,62 @@ impl FeedLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshInterval {
+    Secs30,
+    Secs60,
+    Mins2,
+    Mins5,
+    #[default]
+    Mins10,
+    Mins30,
+}
+
+impl RefreshInterval {
+    pub const ALL: [RefreshInterval; 6] = [
+        Self::Secs30,
+        Self::Secs60,
+        Self::Mins2,
+        Self::Mins5,
+        Self::Mins10,
+        Self::Mins30,
+    ];
+
+    pub fn duration(self) -> std::time::Duration {
+        match self {
+            Self::Secs30 => std::time::Duration::from_secs(30),
+            Self::Secs60 => std::time::Duration::from_secs(60),
+            Self::Mins2 => std::time::Duration::from_secs(120),
+            Self::Mins5 => std::time::Duration::from_secs(300),
+            Self::Mins10 => std::time::Duration::from_secs(600),
+            Self::Mins30 => std::time::Duration::from_secs(1800),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Secs30 => "30с",
+            Self::Secs60 => "1м",
+            Self::Mins2 => "2м",
+            Self::Mins5 => "5м",
+            Self::Mins10 => "10м",
+            Self::Mins30 => "30м",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Secs30 => "каждые 30 секунд",
+            Self::Secs60 => "каждую минуту",
+            Self::Mins2 => "каждые 2 минуты",
+            Self::Mins5 => "каждые 5 минут",
+            Self::Mins10 => "каждые 10 минут",
+            Self::Mins30 => "каждые 30 минут",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub host: String,
@@ -45,6 +101,8 @@ pub struct Config {
     pub feed_layout: FeedLayout,
     #[serde(default)]
     pub color_theme: ColorTheme,
+    #[serde(default)]
+    pub refresh_interval: RefreshInterval,
 }
 
 impl Default for Config {
@@ -56,6 +114,7 @@ impl Default for Config {
             filter_id: default_filter_id(),
             feed_layout: FeedLayout::Columns,
             color_theme: ColorTheme::Default,
+            refresh_interval: RefreshInterval::Mins10,
         }
     }
 }
