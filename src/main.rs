@@ -87,6 +87,10 @@ fn dispatch(app: &mut App, job: Job, job_tx: &mpsc::UnboundedSender<JobResult>) 
             app::FeedLoadKind::More => app.loading_more = true,
             app::FeedLoadKind::Reset | app::FeedLoadKind::MergeNew => app.loading = true,
         },
+        Job::LoadChats { kind, .. } => match kind {
+            app::ChatLoadKind::More => app.chat_loading_more = true,
+            app::ChatLoadKind::Reset => app.chat_loading = true,
+        },
         Job::LoadFilters => {
             app.filters_loading = true;
         }

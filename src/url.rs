@@ -58,6 +58,12 @@ impl Notification {
     }
 }
 
+/// Browser URL for an entity, mirroring Megaplan `generateUrlByEntity`.
+pub fn entity_browser_url(host: &str, entity: &EntityRef) -> Option<String> {
+    let host = normalize_host(host);
+    entity_path(entity).map(|path| format!("{host}{path}"))
+}
+
 /// Relative path mirroring Megaplan `generateUrlByEntity` for common types.
 fn entity_path(entity: &EntityRef) -> Option<String> {
     let ct = entity.content_type.as_str();
@@ -66,7 +72,8 @@ fn entity_path(entity: &EntityRef) -> Option<String> {
     let path = match ct {
         "Task" | "Project" => Some(format!("/{}/{id}/card/", ct.to_lowercase())),
         "Todo" => Some(format!("/event/{id}/card/")),
-        "Topic" | "Deal" | "Invoice" => {
+        "Topic" => Some(format!("/discuss/chat/{id}/")),
+        "Deal" | "Invoice" => {
             Some(format!("/{}s/{id}/card/", ct.to_lowercase()))
         }
         "Employee" => Some(format!("/staff/{id}/card/")),
@@ -115,6 +122,19 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn builds_topic_url() {
+        let entity = EntityRef {
+            content_type: "Topic".into(),
+            id: "42".into(),
+            subject: None,
+        };
+        assert_eq!(
+            entity_browser_url("https://demo.megaplan.ru", &entity).as_deref(),
+            Some("https://demo.megaplan.ru/discuss/chat/42/")
+        );
+    }
 
     #[test]
     fn builds_task_url() {

@@ -24,13 +24,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     let title = if app.feed_search.is_empty() {
         format!(
-            "mpcli · {} · {}",
+            "mpcli · {} · лента · {}",
             app.config.host,
             app.current_filter_title()
         )
     } else {
         format!(
-            "mpcli · {} · {} · поиск «{}»",
+            "mpcli · {} · лента · {} · поиск «{}»",
             app.config.host,
             app.current_filter_title(),
             app.feed_search

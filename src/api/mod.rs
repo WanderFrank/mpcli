@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod chats;
 pub mod client;
 pub mod entity;
 pub mod feed;

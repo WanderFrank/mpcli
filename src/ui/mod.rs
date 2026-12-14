@@ -1,3 +1,4 @@
+pub mod chats;
 pub mod detail;
 pub mod feed;
 pub mod filters;
@@ -32,6 +33,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
             if app.feed_search_open {
                 search::draw(frame, app);
+            }
+        }
+        Screen::Chats => {
+            chats::draw(frame, app);
+            if app.logout_confirm_open {
+                logout::draw(frame, app);
             }
         }
     }

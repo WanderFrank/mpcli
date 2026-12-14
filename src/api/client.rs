@@ -3,6 +3,7 @@ use reqwest::Client;
 use crate::config::Config;
 
 use super::auth::{self, normalize_host};
+use super::chats::{self, ChatsPage};
 use super::entity::{self, CommentsPage, EntityDetail};
 use super::feed::{self, FeedPage};
 use super::filters;
@@ -169,6 +170,38 @@ impl MegaplanClient {
                     &refreshed.access_token,
                     &segment,
                     id,
+                    page_after,
+                )
+                .await?;
+                Ok((page, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn chats(
+        &self,
+        cfg: &Config,
+        limit: u32,
+        page_after: Option<&EntityLink>,
+    ) -> Result<(ChatsPage, Option<Config>), ApiError> {
+        match chats::fetch_chats(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            limit,
+            page_after,
+        )
+        .await
+        {
+            Ok(page) => Ok((page, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let page = chats::fetch_chats(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    limit,
                     page_after,
                 )
                 .await?;

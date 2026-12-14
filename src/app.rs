@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::api::chats::{ChatItem, ChatsPage, CHATS_PAGE_LIMIT};
 use crate::api::client::MegaplanClient;
 use crate::api::entity::{CommentsPage, EntityDetail};
 use crate::api::feed::FeedPage;
@@ -16,7 +17,14 @@ pub const PAGE_LIMIT: u32 = 50;
 pub enum Screen {
     Login,
     Feed,
+    Chats,
     Detail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailReturn {
+    Feed,
+    Chats,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +41,12 @@ pub enum FeedLoadKind {
     More,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatLoadKind {
+    Reset,
+    More,
+}
+
 #[derive(Debug)]
 pub enum Job {
     Login {
@@ -45,6 +59,10 @@ pub enum Job {
         kind: FeedLoadKind,
         page_after: Option<EntityLink>,
         q: Option<String>,
+    },
+    LoadChats {
+        kind: ChatLoadKind,
+        page_after: Option<EntityLink>,
     },
     LoadEntity {
         entity: EntityRef,
@@ -74,6 +92,15 @@ pub enum JobResult {
         refreshed: Option<Config>,
     },
     FeedErr {
+        message: String,
+        need_login: bool,
+    },
+    ChatsOk {
+        kind: ChatLoadKind,
+        page: ChatsPage,
+        refreshed: Option<Config>,
+    },
+    ChatsErr {
         message: String,
         need_login: bool,
     },
@@ -135,7 +162,16 @@ pub struct App {
     /// Buffer while the search dialog is open.
     pub feed_search_input: String,
 
+    pub chat_items: Vec<ChatItem>,
+    pub chat_selected: usize,
+    pub chat_has_more: bool,
+    pub chat_loading: bool,
+    pub chat_loading_more: bool,
+    pub chats_loaded: bool,
+
     pub detail: Option<EntityDetail>,
+    /// Where Esc from detail returns (`Feed` or `Chats`).
+    pub detail_return: DetailReturn,
     /// Cursor line index inside the detail card (not a blind viewport offset).
     pub detail_scroll: u16,
     /// Total wrapped lines — refreshed by the detail view each frame.
@@ -188,7 +224,14 @@ impl App {
             feed_search_open: false,
             feed_search: String::new(),
             feed_search_input: String::new(),
+            chat_items: Vec::new(),
+            chat_selected: 0,
+            chat_has_more: false,
+            chat_loading: false,
+            chat_loading_more: false,
+            chats_loaded: false,
             detail: None,
+            detail_return: DetailReturn::Feed,
             detail_scroll: 0,
             detail_line_count: 0,
             detail_view_height: 0,
@@ -239,7 +282,7 @@ impl App {
         match self.screen {
             Screen::Login => self.on_login_key(key),
             Screen::Detail => self.on_detail_key(crate::keys::map_cmd_key(key)),
-            Screen::Feed if self.logout_confirm_open => {
+            Screen::Feed | Screen::Chats if self.logout_confirm_open => {
                 self.on_logout_confirm_key(crate::keys::map_cmd_key(key));
                 None
             }
@@ -257,6 +300,7 @@ impl App {
                 self.on_filter_picker_key(crate::keys::map_cmd_key(key))
             }
             Screen::Feed => self.on_feed_key(crate::keys::map_cmd_key(key)),
+            Screen::Chats => self.on_chats_key(crate::keys::map_cmd_key(key)),
         }
     }
 
@@ -352,6 +396,7 @@ impl App {
                 self.should_quit = true;
                 None
             }
+            KeyCode::Tab => self.switch_to_chats(),
             KeyCode::Char('L') => {
                 self.open_logout_confirm();
                 None
@@ -417,6 +462,93 @@ impl App {
         }
     }
 
+    fn on_chats_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => {
+                self.should_quit = true;
+                None
+            }
+            KeyCode::Tab => {
+                self.switch_to_feed();
+                None
+            }
+            KeyCode::Char('L') => {
+                self.open_logout_confirm();
+                None
+            }
+            KeyCode::Char('r') => self.refresh_chats_job(),
+            KeyCode::Enter => self.open_selected_chat(),
+            KeyCode::Char('o') => {
+                self.open_selected_chat_in_browser();
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.move_chat_selection(1);
+                self.maybe_load_more_chats()
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.move_chat_selection(-1);
+                None
+            }
+            KeyCode::PageDown => {
+                self.move_chat_selection(10);
+                self.maybe_load_more_chats()
+            }
+            KeyCode::PageUp => {
+                self.move_chat_selection(-10);
+                None
+            }
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.move_chat_selection(10);
+                self.maybe_load_more_chats()
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.move_chat_selection(-10);
+                None
+            }
+            KeyCode::Home => {
+                self.chat_selected = 0;
+                None
+            }
+            KeyCode::End => {
+                if !self.chat_items.is_empty() {
+                    self.chat_selected = self.chat_items.len() - 1;
+                }
+                self.maybe_load_more_chats()
+            }
+            _ => None,
+        }
+    }
+
+    fn switch_to_chats(&mut self) -> Option<Job> {
+        self.close_feed_overlays();
+        self.screen = Screen::Chats;
+        if !self.chats_loaded {
+            self.chat_loading = true;
+            self.status = "Загрузка чатов…".into();
+            Some(Job::LoadChats {
+                kind: ChatLoadKind::Reset,
+                page_after: None,
+            })
+        } else {
+            self.update_chats_status_bar();
+            None
+        }
+    }
+
+    fn switch_to_feed(&mut self) {
+        self.screen = Screen::Feed;
+        self.update_status_bar();
+    }
+
+    fn close_feed_overlays(&mut self) {
+        self.filter_picker_open = false;
+        self.theme_picker_open = false;
+        self.refresh_picker_open = false;
+        self.logout_confirm_open = false;
+        self.feed_search_open = false;
+    }
+
     fn open_selected_entity(&mut self) -> Option<Job> {
         let Some(item) = self.items.get(self.selected) else {
             self.status = "Нет выбранного уведомления".into();
@@ -426,7 +558,26 @@ impl App {
             self.status = "У уведомления нет связанной сущности".into();
             return None;
         };
+        self.begin_detail(DetailReturn::Feed, entity)
+    }
+
+    fn open_selected_chat(&mut self) -> Option<Job> {
+        let Some(item) = self.chat_items.get(self.chat_selected) else {
+            self.status = "Нет выбранного чата".into();
+            return None;
+        };
+        let link = item.link();
+        let entity = EntityRef {
+            content_type: link.content_type,
+            id: link.id,
+            subject: None,
+        };
+        self.begin_detail(DetailReturn::Chats, entity)
+    }
+
+    fn begin_detail(&mut self, ret: DetailReturn, entity: EntityRef) -> Option<Job> {
         self.detail = None;
+        self.detail_return = ret;
         self.detail_scroll = 0;
         self.detail_line_count = 0;
         self.detail_view_height = 0;
@@ -446,7 +597,37 @@ impl App {
             self.status = "Не удалось построить ссылку".into();
             return;
         };
-        match crate::url::open_in_browser(&url) {
+        self.open_url(&url);
+    }
+
+    fn open_selected_chat_in_browser(&mut self) {
+        let Some(item) = self.chat_items.get(self.chat_selected) else {
+            self.status = "Нет выбранного чата".into();
+            return;
+        };
+        let url = item.browser_url(&self.config.host);
+        self.open_url(&url);
+    }
+
+    fn open_detail_in_browser(&mut self) {
+        if self.detail_return == DetailReturn::Chats {
+            if let Some(detail) = &self.detail {
+                let entity = EntityRef {
+                    content_type: detail.content_type.clone(),
+                    id: detail.id.clone(),
+                    subject: None,
+                };
+                if let Some(url) = crate::url::entity_browser_url(&self.config.host, &entity) {
+                    self.open_url(&url);
+                    return;
+                }
+            }
+        }
+        self.open_selected_in_browser();
+    }
+
+    fn open_url(&mut self, url: &str) {
+        match crate::url::open_in_browser(url) {
             Ok(()) => {
                 self.status = format!("Открыто: {url}");
             }
@@ -459,18 +640,27 @@ impl App {
     fn on_detail_key(&mut self, key: KeyEvent) -> Option<Job> {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => {
-                self.screen = Screen::Feed;
+                let ret = self.detail_return;
                 self.detail = None;
                 self.detail_loading = false;
                 self.detail_comments_loading = false;
                 self.detail_scroll = 0;
                 self.detail_line_count = 0;
                 self.detail_view_height = 0;
-                self.update_status_bar();
+                match ret {
+                    DetailReturn::Feed => {
+                        self.screen = Screen::Feed;
+                        self.update_status_bar();
+                    }
+                    DetailReturn::Chats => {
+                        self.screen = Screen::Chats;
+                        self.update_chats_status_bar();
+                    }
+                }
                 None
             }
             KeyCode::Char('o') => {
-                self.open_selected_in_browser();
+                self.open_detail_in_browser();
                 None
             }
             KeyCode::Down | KeyCode::Char('j') => {
@@ -574,8 +764,12 @@ impl App {
         } else {
             ""
         };
+        let back = match self.detail_return {
+            DetailReturn::Feed => "лента",
+            DetailReturn::Chats => "чаты",
+        };
         self.status = format!(
-            "{} · {} комм.{more} · строка {line}/{total} · j/k курсор · o браузер · Esc назад",
+            "{} · {} комм.{more} · строка {line}/{total} · j/k курсор · o браузер · Esc {back}",
             detail.title,
             detail.comments.len()
         );
@@ -607,9 +801,16 @@ impl App {
             | KeyCode::Char('q')
             | KeyCode::Char('L') => {
                 self.logout_confirm_open = false;
-                self.update_status_bar();
+                self.refresh_list_status();
             }
             _ => {}
+        }
+    }
+
+    fn refresh_list_status(&mut self) {
+        match self.screen {
+            Screen::Chats => self.update_chats_status_bar(),
+            _ => self.update_status_bar(),
         }
     }
 
@@ -862,6 +1063,16 @@ impl App {
         self.selected = next as usize;
     }
 
+    fn move_chat_selection(&mut self, delta: isize) {
+        if self.chat_items.is_empty() {
+            self.chat_selected = 0;
+            return;
+        }
+        let len = self.chat_items.len() as isize;
+        let next = (self.chat_selected as isize + delta).clamp(0, len - 1);
+        self.chat_selected = next as usize;
+    }
+
     pub fn refresh_job(&mut self) -> Option<Job> {
         if self.loading || self.loading_more || self.login_busy {
             return None;
@@ -869,6 +1080,18 @@ impl App {
         self.loading = true;
         self.status = "Обновление…".into();
         Some(self.load_feed_job(FeedLoadKind::Reset, None))
+    }
+
+    fn refresh_chats_job(&mut self) -> Option<Job> {
+        if self.chat_loading || self.chat_loading_more || self.login_busy {
+            return None;
+        }
+        self.chat_loading = true;
+        self.status = "Обновление чатов…".into();
+        Some(Job::LoadChats {
+            kind: ChatLoadKind::Reset,
+            page_after: None,
+        })
     }
 
     fn soft_refresh_job(&mut self) -> Option<Job> {
@@ -900,6 +1123,27 @@ impl App {
         self.loading_more = true;
         self.status = "Догрузка…".into();
         Some(self.load_feed_job(FeedLoadKind::More, page_after))
+    }
+
+    fn maybe_load_more_chats(&mut self) -> Option<Job> {
+        if !self.chat_has_more
+            || self.chat_loading_more
+            || self.chat_loading
+            || self.chat_items.is_empty()
+        {
+            return None;
+        }
+        let near_end = self.chat_selected + 5 >= self.chat_items.len();
+        if !near_end {
+            return None;
+        }
+        let page_after = self.chat_items.last().map(|c| c.link());
+        self.chat_loading_more = true;
+        self.status = "Догрузка чатов…".into();
+        Some(Job::LoadChats {
+            kind: ChatLoadKind::More,
+            page_after,
+        })
     }
 
     pub fn tick_job(&mut self) -> Option<Job> {
@@ -940,7 +1184,21 @@ impl App {
             format!(" · поиск «{}»", self.feed_search)
         };
         self.status = format!(
-            "[{filter}] · {count} · {layout} · {theme} · авто {refresh}{search} · / поиск · Enter · o · f · t · a · v · r · L · q"
+            "лента · [{filter}] · {count} · {layout} · {theme} · авто {refresh}{search} · / поиск · Enter · o · Tab чаты · f · t · a · v · r · L · q"
+        );
+    }
+
+    fn update_chats_status_bar(&mut self) {
+        let count = self.chat_items.len();
+        let more = if self.chat_loading_more {
+            " · +"
+        } else if self.chat_has_more {
+            " · ↓"
+        } else {
+            ""
+        };
+        self.status = format!(
+            "чаты · {count}{more} · Enter карточка · o · Tab лента · r · L · q"
         );
     }
 
@@ -960,6 +1218,13 @@ impl App {
                 self.items.clear();
                 self.filters.clear();
                 self.selected = 0;
+                self.chat_items.clear();
+                self.chat_selected = 0;
+                self.chat_has_more = false;
+                self.chat_loading = false;
+                self.chat_loading_more = false;
+                self.chats_loaded = false;
+                self.detail_return = DetailReturn::Feed;
                 self.filters_loading = true;
                 Some(Job::LoadFilters)
             }
@@ -1097,6 +1362,81 @@ impl App {
                 }
                 None
             }
+            JobResult::ChatsOk {
+                kind,
+                page,
+                refreshed,
+            } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.chat_loading = false;
+                self.chat_loading_more = false;
+                self.chats_loaded = true;
+
+                match kind {
+                    ChatLoadKind::Reset => {
+                        self.chat_has_more = page
+                            .pagination
+                            .as_ref()
+                            .and_then(|p| p.has_more_next)
+                            .unwrap_or(
+                                !page.items.is_empty()
+                                    && page.items.len() as u32 >= CHATS_PAGE_LIMIT,
+                            );
+                        let stay_top = self.chat_selected == 0;
+                        let old_id = self
+                            .chat_items
+                            .get(self.chat_selected)
+                            .map(|c| c.id.clone());
+                        self.chat_items = page.items;
+                        if stay_top || old_id.is_none() {
+                            self.chat_selected = 0;
+                        } else if let Some(id) = old_id {
+                            self.chat_selected = self
+                                .chat_items
+                                .iter()
+                                .position(|c| c.id == id)
+                                .unwrap_or(0);
+                        }
+                    }
+                    ChatLoadKind::More => {
+                        self.chat_has_more = page
+                            .pagination
+                            .as_ref()
+                            .and_then(|p| p.has_more_next)
+                            .unwrap_or(
+                                !page.items.is_empty()
+                                    && page.items.len() as u32 >= CHATS_PAGE_LIMIT,
+                            );
+                        let existing: std::collections::HashSet<_> =
+                            self.chat_items.iter().map(|c| c.id.clone()).collect();
+                        for item in page.items {
+                            if !existing.contains(&item.id) {
+                                self.chat_items.push(item);
+                            }
+                        }
+                    }
+                }
+
+                if self.screen == Screen::Chats {
+                    self.update_chats_status_bar();
+                }
+                None
+            }
+            JobResult::ChatsErr {
+                message,
+                need_login,
+            } => {
+                self.chat_loading = false;
+                self.chat_loading_more = false;
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                }
+                None
+            }
             JobResult::EntityOk { detail, refreshed } => {
                 if let Some(cfg) = refreshed {
                     self.config = cfg;
@@ -1121,8 +1461,17 @@ impl App {
                 if need_login {
                     self.force_relogin(message);
                 } else {
-                    self.screen = Screen::Feed;
                     self.detail = None;
+                    match self.detail_return {
+                        DetailReturn::Feed => {
+                            self.screen = Screen::Feed;
+                            self.update_status_bar();
+                        }
+                        DetailReturn::Chats => {
+                            self.screen = Screen::Chats;
+                            self.update_chats_status_bar();
+                        }
+                    }
                 }
                 None
             }
@@ -1189,7 +1538,14 @@ impl App {
         self.feed_search_open = false;
         self.feed_search.clear();
         self.feed_search_input.clear();
+        self.chat_items.clear();
+        self.chat_selected = 0;
+        self.chat_has_more = false;
+        self.chat_loading = false;
+        self.chat_loading_more = false;
+        self.chats_loaded = false;
         self.detail = None;
+        self.detail_return = DetailReturn::Feed;
         self.detail_scroll = 0;
         self.detail_line_count = 0;
         self.detail_view_height = 0;
@@ -1248,6 +1604,26 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                     need_login: true,
                 },
                 Err(e) => JobResult::FeedErr {
+                    message: format_err(e),
+                    need_login: false,
+                },
+            }
+        }
+        Job::LoadChats { kind, page_after } => {
+            match client
+                .chats(cfg, CHATS_PAGE_LIMIT, page_after.as_ref())
+                .await
+            {
+                Ok((page, refreshed)) => JobResult::ChatsOk {
+                    kind,
+                    page,
+                    refreshed,
+                },
+                Err(ApiError::Unauthorized) => JobResult::ChatsErr {
+                    message: "Сессия истекла — войдите снова".into(),
+                    need_login: true,
+                },
+                Err(e) => JobResult::ChatsErr {
                     message: format_err(e),
                     need_login: false,
                 },
