@@ -344,6 +344,14 @@ impl App {
                 self.move_selection(-10);
                 None
             }
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.move_selection(10);
+                self.maybe_load_more()
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.move_selection(-10);
+                None
+            }
             KeyCode::Home => {
                 self.selected = 0;
                 None
@@ -428,6 +436,16 @@ impl App {
                 self.maybe_load_more_comments()
             }
             KeyCode::PageUp => {
+                let step = self.detail_page_step() as i32;
+                self.move_detail_cursor(-step);
+                None
+            }
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                let step = self.detail_page_step() as i32;
+                self.move_detail_cursor(step);
+                self.maybe_load_more_comments()
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 let step = self.detail_page_step() as i32;
                 self.move_detail_cursor(-step);
                 None
