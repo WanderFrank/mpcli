@@ -1251,7 +1251,13 @@ impl App {
         if !near_end {
             return None;
         }
-        let page_after = self.chat_items.last().map(|c| c.link());
+        // Cursor must be a regular chat — corporate (pinned-for-all) live outside attachedFirst.
+        let page_after = self
+            .chat_items
+            .iter()
+            .rev()
+            .find(|c| !c.pinned_for_all)
+            .map(|c| c.link());
         self.chat_loading_more = true;
         self.status = "Догрузка чатов…".into();
         Some(self.load_chats_job(ChatLoadKind::More, page_after))
@@ -1501,13 +1507,16 @@ impl App {
                 };
                 match kind {
                     ChatLoadKind::Reset => {
+                        let regular_count = page
+                            .items
+                            .iter()
+                            .filter(|c| !c.pinned_for_all)
+                            .count() as u32;
                         self.chat_has_more = page
                             .pagination
                             .as_ref()
                             .and_then(|p| p.has_more_next)
-                            .unwrap_or(
-                                !page.items.is_empty() && page.items.len() as u32 >= page_limit,
-                            );
+                            .unwrap_or(regular_count > 0 && regular_count >= page_limit);
                         let stay_top = self.chat_selected == 0;
                         let old_id = self
                             .chat_items

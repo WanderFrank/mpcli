@@ -41,7 +41,19 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .enumerate()
         .map(|(i, chat)| {
             let style = palette.item_style(i, chat.unread);
-            ListItem::new(chat_lines(chat, row_width, palette, style)).style(style)
+            let section_end = chat.pinned_for_all
+                && app
+                    .chat_items
+                    .get(i + 1)
+                    .is_some_and(|next| !next.pinned_for_all);
+            ListItem::new(chat_lines(
+                chat,
+                row_width,
+                palette,
+                style,
+                section_end,
+            ))
+            .style(style)
         })
         .collect();
 
@@ -61,11 +73,21 @@ fn chat_lines(
     row_width: usize,
     palette: Palette,
     base: Style,
+    section_end: bool,
 ) -> Vec<Line<'static>> {
     let mark = if chat.unread { "●" } else { " " };
-    let pin = if chat.is_attached { "*" } else { " " };
+    let pin = if chat.pinned_for_all {
+        "★"
+    } else if chat.is_attached {
+        "*"
+    } else {
+        " "
+    };
     let time = format_time(Some(chat.time.as_str()));
     let mut meta_extra = String::new();
+    if chat.pinned_for_all {
+        meta_extra.push_str(" · для всех");
+    }
     if chat.is_employee() {
         meta_extra.push_str(" · сотрудник");
     } else if chat.is_private {
@@ -107,6 +129,14 @@ fn chat_lines(
                 base.fg(palette.content_fg),
             )));
         }
+    }
+
+    if section_end {
+        lines.push(Line::from(Span::styled(" ", base)));
+        lines.push(Line::from(Span::styled(
+            "─".repeat(row_width.min(40)),
+            base.fg(palette.border),
+        )));
     }
 
     lines

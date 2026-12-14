@@ -20,7 +20,10 @@ pub struct ChatItem {
     pub time: String,
     pub unread: bool,
     pub unread_count: u64,
+    /// Personal pin for the current user (`isAttached`).
     pub is_attached: bool,
+    /// Pinned for everyone (`isAttachedForever` / active `attachedTill`).
+    pub pinned_for_all: bool,
     pub is_private: bool,
 }
 
@@ -63,6 +66,8 @@ struct ChatsQuery<'a> {
     fields: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_after: Option<&'a EntityLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filters: Option<&'a [&'a str]>,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,6 +89,8 @@ fn topic_list_fields() -> Value {
         "isUnread",
         "unreadCommentsCount",
         "isAttached",
+        "isAttachedForever",
+        "attachedTill",
         "timeCreated",
         {
             "lastComment": [
@@ -122,10 +129,27 @@ pub async fn fetch_chats(
     limit: u32,
     page_after: Option<&EntityLink>,
 ) -> Result<ChatsPage, ApiError> {
+    let regular = fetch_attached_first(client, host, access_token, limit, page_after).await?;
+    // Corporate ("pinned for all") chats are excluded from attachedFirst — prepend on first page only.
+    if page_after.is_some() {
+        return Ok(regular);
+    }
+    let corporate = fetch_corporate_chats(client, host, access_token, limit).await?;
+    Ok(merge_corporate_first(corporate, regular))
+}
+
+async fn fetch_attached_first(
+    client: &Client,
+    host: &str,
+    access_token: &str,
+    limit: u32,
+    page_after: Option<&EntityLink>,
+) -> Result<ChatsPage, ApiError> {
     let query = ChatsQuery {
         limit,
         fields: topic_list_fields(),
         page_after,
+        filters: None,
     };
     let encoded = urlencoding::encode(&serde_json::to_string(&query)?).into_owned();
     let url = format!(
@@ -133,6 +157,44 @@ pub async fn fetch_chats(
         normalize_host(host)
     );
     fetch_chats_url(client, access_token, &url, false).await
+}
+
+/// Topics pinned for everyone (`isAttachedForever` / active `attachedTill`).
+async fn fetch_corporate_chats(
+    client: &Client,
+    host: &str,
+    access_token: &str,
+    limit: u32,
+) -> Result<ChatsPage, ApiError> {
+    let query = ChatsQuery {
+        limit,
+        fields: topic_list_fields(),
+        page_after: None,
+        filters: Some(&["CorporateDiscussionsOnly"]),
+    };
+    let encoded = urlencoding::encode(&serde_json::to_string(&query)?).into_owned();
+    let url = format!("{}/api/v3/topic?{encoded}", normalize_host(host));
+    let mut page = fetch_chats_url(client, access_token, &url, false).await?;
+    for item in &mut page.items {
+        item.pinned_for_all = true;
+    }
+    Ok(page)
+}
+
+fn merge_corporate_first(corporate: ChatsPage, regular: ChatsPage) -> ChatsPage {
+    let corporate_ids: std::collections::HashSet<_> =
+        corporate.items.iter().map(|c| c.id.clone()).collect();
+    let mut items = corporate.items;
+    items.extend(
+        regular
+            .items
+            .into_iter()
+            .filter(|c| !corporate_ids.contains(&c.id)),
+    );
+    ChatsPage {
+        items,
+        pagination: regular.pagination,
+    }
 }
 
 pub async fn search_chats(
@@ -346,6 +408,7 @@ fn parse_topic(value: Value) -> Option<ChatItem> {
             .get("isAttached")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        pinned_for_all: topic_pinned_for_all(&value),
         is_private: value
             .get("isPrivate")
             .and_then(|v| v.as_bool())
@@ -379,6 +442,7 @@ fn parse_employee(value: Value) -> Option<ChatItem> {
         unread: false,
         unread_count: 0,
         is_attached: false,
+        pinned_for_all: false,
         is_private: true,
     })
 }
@@ -407,6 +471,27 @@ fn person_name(value: &Value) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn topic_pinned_for_all(value: &Value) -> bool {
+    if value
+        .get("isAttachedForever")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let Some(till) = value.get("attachedTill").and_then(parse_time) else {
+        return false;
+    };
+    let today = chrono::Utc::now().date_naive();
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&till) {
+        return dt.date_naive() >= today;
+    }
+    let date_part: String = till.chars().take(10).collect();
+    chrono::NaiveDate::parse_from_str(&date_part, "%Y-%m-%d")
+        .map(|d| d >= today)
+        .unwrap_or(false)
 }
 
 fn parse_time(value: &Value) -> Option<String> {
