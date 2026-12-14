@@ -7,12 +7,13 @@ use unicode_width::UnicodeWidthStr;
 use crate::api::entity::EntityDetail;
 use crate::app::App;
 use crate::theme::Palette;
-use crate::ui::widgets::{status_line, title_block};
+use crate::ui::widgets::{fill_canvas, status_line, title_block};
 
 const HIGHLIGHT_SYMBOL: &str = "› ";
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let palette = app.palette();
+    fill_canvas(frame, frame.area(), palette);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(1)])
@@ -66,9 +67,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         app.update_detail_status();
     }
 
-    let items: Vec<ListItem> = lines.into_iter().map(ListItem::new).collect();
+    let canvas = palette.canvas_style();
+    let items: Vec<ListItem> = lines
+        .into_iter()
+        .map(|line| ListItem::new(line).style(canvas))
+        .collect();
     let list = List::new(items)
         .block(block)
+        .style(canvas)
         .highlight_style(palette.highlight_style())
         .highlight_symbol(HIGHLIGHT_SYMBOL);
 
@@ -98,33 +104,26 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
 
     lines.push(Line::from(Span::styled(
         detail.title.clone(),
-        Style::default()
-            .fg(palette.sender_fg)
-            .add_modifier(Modifier::BOLD),
+        palette.text(palette.sender_fg).add_modifier(Modifier::BOLD),
     )));
-    lines.push(Line::from(""));
+    lines.push(blank_line(palette));
 
     lines.push(Line::from(Span::styled(
         "Описание",
-        Style::default()
-            .fg(palette.meta_fg)
-            .add_modifier(Modifier::BOLD),
+        palette.text(palette.meta_fg).add_modifier(Modifier::BOLD),
     )));
     if detail.description.trim().is_empty() {
-        lines.push(Line::from(Span::styled(
-            "—",
-            Style::default().fg(palette.hint),
-        )));
+        lines.push(Line::from(Span::styled("—", palette.text(palette.hint))));
     } else {
         for part in wrap_plain(&detail.description, width) {
             lines.push(Line::from(Span::styled(
                 part,
-                Style::default().fg(palette.content_fg),
+                palette.text(palette.content_fg),
             )));
         }
     }
 
-    lines.push(Line::from(""));
+    lines.push(blank_line(palette));
     let comments_title = if detail.comments_has_more {
         format!("Комментарии ({}+)", detail.comments.len())
     } else {
@@ -132,16 +131,14 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
     };
     lines.push(Line::from(Span::styled(
         comments_title,
-        Style::default()
-            .fg(palette.meta_fg)
-            .add_modifier(Modifier::BOLD),
+        palette.text(palette.meta_fg).add_modifier(Modifier::BOLD),
     )));
     lines.push(separator(width, palette));
 
     if detail.comments.is_empty() && !detail.comments_has_more {
         lines.push(Line::from(Span::styled(
             "Комментариев нет",
-            Style::default().fg(palette.hint),
+            palette.text(palette.hint),
         )));
     } else {
         for (i, c) in detail.comments.iter().enumerate() {
@@ -165,20 +162,18 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
             }
             lines.push(Line::from(Span::styled(
                 meta,
-                Style::default()
-                    .fg(palette.sender_fg)
-                    .add_modifier(Modifier::BOLD),
+                palette.text(palette.sender_fg).add_modifier(Modifier::BOLD),
             )));
             if c.text.trim().is_empty() && c.attaches_count == 0 {
                 lines.push(Line::from(Span::styled(
                     "(пусто)",
-                    Style::default().fg(palette.hint),
+                    palette.text(palette.hint),
                 )));
             } else if !c.text.trim().is_empty() {
                 for part in wrap_plain(&c.text, width) {
                     lines.push(Line::from(Span::styled(
                         part,
-                        Style::default().fg(palette.content_fg),
+                        palette.text(palette.content_fg),
                     )));
                 }
             }
@@ -187,29 +182,29 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
                     for name in &c.attach_names {
                         lines.push(Line::from(Span::styled(
                             format!("  📎 {name}"),
-                            Style::default().fg(palette.meta_fg),
+                            palette.text(palette.meta_fg),
                         )));
                     }
                     let extra = c.attaches_count.saturating_sub(c.attach_names.len() as u64);
                     if extra > 0 {
                         lines.push(Line::from(Span::styled(
                             format!("  📎 …и ещё {extra}"),
-                            Style::default().fg(palette.hint),
+                            palette.text(palette.hint),
                         )));
                     }
                 } else {
                     lines.push(Line::from(Span::styled(
                         format!("  📎 вложений: {}", c.attaches_count),
-                        Style::default().fg(palette.meta_fg),
+                        palette.text(palette.meta_fg),
                     )));
                 }
             }
         }
         if detail.comments_has_more {
-            lines.push(Line::from(""));
+            lines.push(blank_line(palette));
             lines.push(Line::from(Span::styled(
                 "… ещё комментарии — листайте вниз",
-                Style::default().fg(palette.hint),
+                palette.text(palette.hint),
             )));
         }
     }
@@ -225,11 +220,15 @@ fn wrap_plain(text: &str, width: usize) -> Vec<String> {
         .collect()
 }
 
+fn blank_line(palette: Palette) -> Line<'static> {
+    Line::from(Span::styled(" ", palette.canvas_style()))
+}
+
 fn separator(width: usize, palette: Palette) -> Line<'static> {
     let w = width.min(40);
     Line::from(Span::styled(
         "─".repeat(w),
-        Style::default().fg(palette.border),
+        palette.text(palette.border),
     ))
 }
 

@@ -1,13 +1,13 @@
 use ratatui::prelude::*;
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use crate::app::App;
-use crate::ui::widgets::title_block;
+use crate::ui::widgets::{clear_canvas, title_block};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
     let area = centered_rect(46, 7, frame.area());
-    frame.render_widget(Clear, area);
+    clear_canvas(frame, area, palette);
 
     let block = title_block("Выход из аккаунта", palette);
     let inner = block.inner(area);
@@ -20,12 +20,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new("Токены будут удалены.\nВыйти из аккаунта?")
-            .style(Style::default().fg(palette.content_fg)),
+            .style(palette.text(palette.content_fg)),
         chunks[0],
     );
     frame.render_widget(
         Paragraph::new("y / Enter — выйти · n / Esc — отмена")
-            .style(Style::default().fg(palette.hint)),
+            .style(palette.text(palette.hint)),
         chunks[1],
     );
 }

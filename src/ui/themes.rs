@@ -1,14 +1,14 @@
 use ratatui::prelude::*;
-use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::App;
 use crate::theme::ColorTheme;
-use crate::ui::widgets::title_block;
+use crate::ui::widgets::{clear_canvas, title_block};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
     let area = centered_rect(56, 60, frame.area());
-    frame.render_widget(Clear, area);
+    clear_canvas(frame, area, palette);
 
     let title = format!("Тема · сейчас: {}", app.config.color_theme.label());
     let block = title_block(&title, palette);
@@ -20,6 +20,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .constraints([Constraint::Min(3), Constraint::Length(2)])
         .split(inner);
 
+    let canvas = palette.canvas_style();
     let items: Vec<ListItem> = ColorTheme::ALL
         .iter()
         .map(|theme| {
@@ -38,10 +39,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 theme.label(),
                 theme.description()
             ))
+            .style(palette.text(palette.field_fg))
         })
         .collect();
 
     let list = List::new(items)
+        .style(canvas)
         .highlight_style(palette.highlight_style())
         .highlight_symbol("› ");
 
@@ -50,7 +53,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new("Enter — выбрать · Esc — закрыть")
-            .style(Style::default().fg(palette.hint)),
+            .style(palette.text(palette.hint)),
         chunks[1],
     );
 }

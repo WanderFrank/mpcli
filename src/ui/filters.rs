@@ -1,13 +1,13 @@
 use ratatui::prelude::*;
-use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::App;
-use crate::ui::widgets::title_block;
+use crate::ui::widgets::{clear_canvas, title_block};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
     let area = centered_rect(50, 70, frame.area());
-    frame.render_widget(Clear, area);
+    clear_canvas(frame, area, palette);
 
     let title = format!("Фильтр · сейчас: {}", app.current_filter_title());
     let block = title_block(&title, palette);
@@ -21,12 +21,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     if app.filters_loading && app.filters.is_empty() {
         frame.render_widget(
-            Paragraph::new("Загрузка фильтров…").style(Style::default().fg(palette.hint)),
+            Paragraph::new("Загрузка фильтров…").style(palette.text(palette.hint)),
             chunks[0],
         );
     } else if app.filters.is_empty() {
         frame.render_widget(
-            Paragraph::new("Фильтры не найдены").style(Style::default().fg(Color::Yellow)),
+            Paragraph::new("Фильтры не найдены").style(palette.text(Color::Yellow)),
             chunks[0],
         );
     } else {
@@ -44,10 +44,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
                     .map(|c| format!(" ({c})"))
                     .unwrap_or_default();
                 ListItem::new(format!("{mark} {}{count}", f.display_title()))
+                    .style(palette.text(palette.field_fg))
             })
             .collect();
 
         let list = List::new(items)
+            .style(palette.canvas_style())
             .highlight_style(palette.highlight_style())
             .highlight_symbol("› ");
 
@@ -57,7 +59,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new("Enter — выбрать · Esc — закрыть · r — обновить список")
-            .style(Style::default().fg(palette.hint)),
+            .style(palette.text(palette.hint)),
         chunks[1],
     );
 }

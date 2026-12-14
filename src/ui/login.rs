@@ -1,14 +1,14 @@
 use ratatui::prelude::*;
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use crate::app::{App, LoginField};
 use crate::theme::Palette;
-use crate::ui::widgets::{status_line, title_block};
+use crate::ui::widgets::{fill_canvas, status_line, title_block};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
+    fill_canvas(frame, frame.area(), palette);
     let area = centered_rect(60, 14, frame.area());
-    frame.render_widget(Clear, area);
 
     let block = title_block("mpcli · вход в Мегаплан", palette);
     let inner = block.inner(area);
@@ -31,7 +31,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new("Host (например https://account.megaplan.ru)")
-            .style(Style::default().fg(palette.hint)),
+            .style(palette.text(palette.hint)),
         chunks[0],
     );
     frame.render_widget(
@@ -45,7 +45,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     );
 
     frame.render_widget(
-        Paragraph::new("Логин").style(Style::default().fg(palette.hint)),
+        Paragraph::new("Логин").style(palette.text(palette.hint)),
         chunks[2],
     );
     frame.render_widget(
@@ -59,7 +59,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     );
 
     frame.render_widget(
-        Paragraph::new("Пароль").style(Style::default().fg(palette.hint)),
+        Paragraph::new("Пароль").style(palette.text(palette.hint)),
         chunks[4],
     );
     frame.render_widget(
@@ -78,13 +78,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
         "Tab — поле · Enter — войти · q — выход"
     };
     frame.render_widget(
-        Paragraph::new(hint).style(Style::default().fg(palette.hint)),
+        Paragraph::new(hint).style(palette.text(palette.hint)),
         chunks[6],
     );
 
     if let Some(err) = &app.login_error {
         frame.render_widget(
-            Paragraph::new(err.as_str()).style(Style::default().fg(palette.error)),
+            Paragraph::new(err.as_str()).style(palette.text(palette.error)),
             chunks[7],
         );
     }
@@ -104,7 +104,7 @@ fn field_line(value: &str, focused: bool, secret: bool, palette: Palette) -> Par
             .bg(palette.field_focus_bg)
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(palette.field_fg)
+        palette.text(palette.field_fg)
     };
     let text = if display.is_empty() && focused {
         " ".to_string()

@@ -7,13 +7,14 @@ use unicode_width::UnicodeWidthStr;
 use crate::api::chats::ChatItem;
 use crate::app::App;
 use crate::theme::Palette;
-use crate::ui::widgets::{status_line, title_block};
+use crate::ui::widgets::{fill_canvas, status_line, title_block};
 
 const HIGHLIGHT_SYMBOL: &str = "› ";
 const MAX_PREVIEW_LINES: usize = 3;
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
+    fill_canvas(frame, frame.area(), palette);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(1)])
@@ -46,6 +47,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     let list = List::new(items)
         .block(block)
+        .style(palette.canvas_style())
         .highlight_style(palette.highlight_style())
         .highlight_symbol(HIGHLIGHT_SYMBOL);
 

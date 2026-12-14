@@ -1,13 +1,13 @@
 use ratatui::prelude::*;
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Screen};
-use crate::ui::widgets::title_block;
+use crate::ui::widgets::{clear_canvas, title_block};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
     let area = centered_rect(60, 8, frame.area());
-    frame.render_widget(Clear, area);
+    clear_canvas(frame, area, palette);
 
     let (title, active_query, input) = match app.screen {
         Screen::Chats => (
@@ -42,7 +42,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         format!("сейчас: «{active_query}»")
     };
     frame.render_widget(
-        Paragraph::new(active).style(Style::default().fg(palette.hint)),
+        Paragraph::new(active).style(palette.text(palette.hint)),
         chunks[0],
     );
 
@@ -63,7 +63,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new("Enter — искать · пустой Enter — сбросить · Esc — закрыть")
-            .style(Style::default().fg(palette.hint)),
+            .style(palette.text(palette.hint)),
         chunks[3],
     );
 }

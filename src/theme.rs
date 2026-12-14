@@ -86,6 +86,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Cyan,
                 error: Color::Red,
                 hint: Color::DarkGray,
+                canvas_bg: None,
                 row_even_bg: None,
                 row_odd_bg: None,
             },
@@ -104,7 +105,8 @@ impl ColorTheme {
                 field_focus_bg: Color::Cyan,
                 error: Color::Red,
                 hint: Color::DarkGray,
-                row_even_bg: Some(Color::Reset),
+                canvas_bg: Some(Color::Rgb(18, 18, 20)),
+                row_even_bg: Some(Color::Rgb(18, 18, 20)),
                 row_odd_bg: Some(Color::Rgb(32, 32, 36)),
             },
             Self::Midnight => Palette {
@@ -122,6 +124,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(120, 180, 255),
                 error: Color::Rgb(255, 120, 120),
                 hint: Color::Rgb(100, 120, 160),
+                canvas_bg: Some(Color::Rgb(12, 16, 28)),
                 row_even_bg: Some(Color::Rgb(12, 16, 28)),
                 row_odd_bg: Some(Color::Rgb(22, 30, 48)),
             },
@@ -140,6 +143,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(136, 192, 208),
                 error: Color::Rgb(191, 97, 106),
                 hint: Color::Rgb(76, 86, 106),
+                canvas_bg: Some(Color::Rgb(46, 52, 64)),
                 row_even_bg: Some(Color::Rgb(46, 52, 64)),
                 row_odd_bg: Some(Color::Rgb(59, 66, 82)),
             },
@@ -158,6 +162,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(38, 139, 210),
                 error: Color::Rgb(220, 50, 47),
                 hint: Color::Rgb(147, 161, 161),
+                canvas_bg: Some(Color::Rgb(253, 246, 227)),
                 row_even_bg: Some(Color::Rgb(253, 246, 227)),
                 row_odd_bg: Some(Color::Rgb(238, 232, 213)),
             },
@@ -176,6 +181,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(189, 147, 249),
                 error: Color::Rgb(255, 85, 85),
                 hint: Color::Rgb(98, 114, 164),
+                canvas_bg: Some(Color::Rgb(40, 42, 54)),
                 row_even_bg: Some(Color::Rgb(40, 42, 54)),
                 row_odd_bg: Some(Color::Rgb(52, 55, 70)),
             },
@@ -194,6 +200,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(215, 153, 33),
                 error: Color::Rgb(204, 36, 29),
                 hint: Color::Rgb(146, 131, 116),
+                canvas_bg: Some(Color::Rgb(40, 40, 40)),
                 row_even_bg: Some(Color::Rgb(40, 40, 40)),
                 row_odd_bg: Some(Color::Rgb(60, 56, 54)),
             },
@@ -212,6 +219,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(142, 192, 124),
                 error: Color::Rgb(220, 100, 90),
                 hint: Color::Rgb(86, 120, 90),
+                canvas_bg: Some(Color::Rgb(22, 32, 26)),
                 row_even_bg: Some(Color::Rgb(22, 32, 26)),
                 row_odd_bg: Some(Color::Rgb(32, 46, 36)),
             },
@@ -230,6 +238,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(80, 200, 210),
                 error: Color::Rgb(255, 130, 120),
                 hint: Color::Rgb(70, 130, 150),
+                canvas_bg: Some(Color::Rgb(14, 28, 36)),
                 row_even_bg: Some(Color::Rgb(14, 28, 36)),
                 row_odd_bg: Some(Color::Rgb(24, 44, 54)),
             },
@@ -248,6 +257,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(230, 140, 80),
                 error: Color::Rgb(255, 100, 80),
                 hint: Color::Rgb(140, 90, 70),
+                canvas_bg: Some(Color::Rgb(28, 16, 12)),
                 row_even_bg: Some(Color::Rgb(28, 16, 12)),
                 row_odd_bg: Some(Color::Rgb(42, 24, 18)),
             },
@@ -266,6 +276,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Rgb(200, 200, 200),
                 error: Color::Rgb(220, 80, 80),
                 hint: Color::Rgb(110, 110, 110),
+                canvas_bg: Some(Color::Rgb(18, 18, 18)),
                 row_even_bg: None,
                 row_odd_bg: None,
             },
@@ -284,6 +295,7 @@ impl ColorTheme {
                 field_focus_bg: Color::Yellow,
                 error: Color::Red,
                 hint: Color::Gray,
+                canvas_bg: Some(Color::Black),
                 row_even_bg: Some(Color::Black),
                 row_odd_bg: Some(Color::Rgb(28, 28, 28)),
             },
@@ -307,6 +319,8 @@ pub struct Palette {
     pub field_focus_bg: Color,
     pub error: Color,
     pub hint: Color,
+    /// Full-screen / card background. `None` keeps the terminal default.
+    pub canvas_bg: Option<Color>,
     pub row_even_bg: Option<Color>,
     pub row_odd_bg: Option<Color>,
 }
@@ -324,6 +338,18 @@ impl Palette {
         }
     }
 
+    pub fn canvas_style(self) -> Style {
+        match self.canvas_bg {
+            Some(bg) => Style::default().bg(bg),
+            None => Style::default(),
+        }
+    }
+
+    /// Foreground text on the theme canvas (for cards / non-zebra rows).
+    pub fn text(self, fg: Color) -> Style {
+        self.canvas_style().fg(fg)
+    }
+
     pub fn item_style(self, index: usize, unread: bool) -> Style {
         let mut style = Style::default().fg(if unread {
             self.unread_fg
@@ -333,7 +359,7 @@ impl Palette {
         if unread {
             style = style.add_modifier(Modifier::BOLD);
         }
-        if let Some(bg) = self.row_bg(index) {
+        if let Some(bg) = self.row_bg(index).or(self.canvas_bg) {
             style = style.bg(bg);
         }
         style

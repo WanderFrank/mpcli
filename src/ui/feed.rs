@@ -8,7 +8,7 @@ use crate::api::types::Notification;
 use crate::app::App;
 use crate::config::FeedLayout;
 use crate::theme::Palette;
-use crate::ui::widgets::{status_line, title_block};
+use crate::ui::widgets::{fill_canvas, status_line, title_block};
 
 const HIGHLIGHT_SYMBOL: &str = "› ";
 const MAX_CONTENT_LINES: usize = 8;
@@ -17,6 +17,7 @@ const SENDER_WIDTH: usize = 18;
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
+    fill_canvas(frame, frame.area(), palette);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(1)])
@@ -59,6 +60,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     let list = List::new(items)
         .block(block)
+        .style(palette.canvas_style())
         .highlight_style(palette.highlight_style())
         .highlight_symbol(HIGHLIGHT_SYMBOL);
 

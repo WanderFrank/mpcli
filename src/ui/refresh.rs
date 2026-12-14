@@ -1,14 +1,14 @@
 use ratatui::prelude::*;
-use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::App;
 use crate::config::RefreshInterval;
-use crate::ui::widgets::title_block;
+use crate::ui::widgets::{clear_canvas, title_block};
 
 pub fn draw(frame: &mut Frame, app: &App) {
     let palette = app.palette();
     let area = centered_rect(48, 55, frame.area());
-    frame.render_widget(Clear, area);
+    clear_canvas(frame, area, palette);
 
     let title = format!(
         "Автообновление · сейчас: {}",
@@ -36,10 +36,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 interval.label(),
                 interval.description()
             ))
+            .style(palette.text(palette.field_fg))
         })
         .collect();
 
     let list = List::new(items)
+        .style(palette.canvas_style())
         .highlight_style(palette.highlight_style())
         .highlight_symbol("› ");
 
@@ -48,7 +50,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     frame.render_widget(
         Paragraph::new("Enter — выбрать · Esc — закрыть")
-            .style(Style::default().fg(palette.hint)),
+            .style(palette.text(palette.hint)),
         chunks[1],
     );
 }
