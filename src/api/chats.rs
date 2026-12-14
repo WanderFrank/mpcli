@@ -167,6 +167,7 @@ pub async fn start_chat_with_employee(
     employee_id: &str,
 ) -> Result<String, ApiError> {
     let url = format!("{}/api/v3/topic", normalize_host(host));
+    // createOrUpdate returns a single Topic in `data` (not an array).
     let body = json!({
         "contentType": "Topic",
         "participants": [{
@@ -196,7 +197,7 @@ pub async fn start_chat_with_employee(
         });
     }
 
-    let parsed: ApiResponse<Vec<Value>> = serde_json::from_str(&text)?;
+    let parsed: ApiResponse<Value> = serde_json::from_str(&text)?;
     if parsed.meta.status == 401 {
         return Err(ApiError::Unauthorized);
     }
@@ -207,10 +208,16 @@ pub async fn start_chat_with_employee(
         });
     }
 
-    let topic = parsed.data.into_iter().next().ok_or_else(|| ApiError::Http {
-        status: 500,
-        body: "empty topic create response".into(),
-    })?;
+    let topic = match parsed.data {
+        Value::Array(mut items) => items.remove(0),
+        Value::Object(_) => parsed.data,
+        other => {
+            return Err(ApiError::Http {
+                status: 500,
+                body: format!("unexpected topic create data: {other}"),
+            });
+        }
+    };
     match topic.get("id") {
         Some(Value::String(s)) => Ok(s.clone()),
         Some(Value::Number(n)) => Ok(n.to_string()),

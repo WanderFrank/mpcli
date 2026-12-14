@@ -107,7 +107,6 @@ fn chat_lines(
         }
     }
 
-    lines.push(Line::from(Span::styled(" ", base)));
     lines
 }
 
