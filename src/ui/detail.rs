@@ -1,14 +1,17 @@
 use chrono::{DateTime, Local};
 use ratatui::prelude::*;
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{List, ListItem, ListState, Scrollbar, ScrollbarOrientation, ScrollbarState};
 use textwrap::{wrap, Options};
+use unicode_width::UnicodeWidthStr;
 
 use crate::api::entity::EntityDetail;
 use crate::app::App;
 use crate::theme::Palette;
 use crate::ui::widgets::{status_line, title_block};
 
-pub fn draw(frame: &mut Frame, app: &App) {
+const HIGHLIGHT_SYMBOL: &str = "› ";
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
     let palette = app.palette();
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -22,7 +25,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         return;
     }
 
-    let Some(detail) = &app.detail else {
+    let Some(detail) = app.detail.as_ref() else {
         let block = title_block("Карточка", palette);
         frame.render_widget(block, chunks[0]);
         frame.render_widget(status_line(&app.status, palette), chunks[1]);
@@ -35,15 +38,58 @@ pub fn draw(frame: &mut Frame, app: &App) {
     );
     let block = title_block(&title, palette);
     let inner = block.inner(chunks[0]);
-    frame.render_widget(block, chunks[0]);
 
-    let width = inner.width.max(20) as usize;
-    let lines = build_lines(detail, width, palette);
-    let max_scroll = lines.len().saturating_sub(inner.height as usize) as u16;
-    let scroll = app.detail_scroll.min(max_scroll);
+    let symbol_w = HIGHLIGHT_SYMBOL.width() as u16;
+    // Reserve one column for the scrollbar track.
+    let text_width = inner
+        .width
+        .saturating_sub(symbol_w + 1)
+        .max(20) as usize;
 
-    let paragraph = Paragraph::new(lines).scroll((scroll, 0));
-    frame.render_widget(paragraph, inner);
+    let lines = build_lines(detail, text_width, palette);
+    let line_count = lines.len() as u16;
+    let view_h = inner.height;
+    let counts_changed =
+        app.detail_line_count != line_count || app.detail_view_height != view_h;
+    app.detail_line_count = line_count;
+    app.detail_view_height = view_h;
+    if line_count == 0 {
+        app.detail_scroll = 0;
+    } else {
+        app.detail_scroll = app.detail_scroll.min(line_count - 1);
+    }
+    // Keep "строка N/M" accurate once layout is known; leave transient messages alone.
+    if counts_changed
+        && !app.status.starts_with("Открыто")
+        && !app.status.starts_with("Загрузка")
+    {
+        app.update_detail_status();
+    }
+
+    let items: Vec<ListItem> = lines.into_iter().map(ListItem::new).collect();
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(palette.highlight_style())
+        .highlight_symbol(HIGHLIGHT_SYMBOL);
+
+    let selected = app.detail_scroll as usize;
+    let mut state = ListState::default().with_selected(Some(selected));
+    frame.render_stateful_widget(list, chunks[0], &mut state);
+
+    if line_count > view_h && view_h > 0 {
+        let mut scroll_state = ScrollbarState::new(line_count as usize)
+            .position(selected);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(Some("↑"))
+                .end_symbol(Some("↓"))
+                .thumb_symbol("█")
+                .track_symbol(Some("│")),
+            inner,
+            &mut scroll_state,
+        );
+    }
+
     frame.render_widget(status_line(&app.status, palette), chunks[1]);
 }
 

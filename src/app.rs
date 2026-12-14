@@ -112,7 +112,12 @@ pub struct App {
     pub theme_selected: usize,
 
     pub detail: Option<EntityDetail>,
+    /// Cursor line index inside the detail card (not a blind viewport offset).
     pub detail_scroll: u16,
+    /// Total wrapped lines — refreshed by the detail view each frame.
+    pub detail_line_count: u16,
+    /// Visible height of the detail body — for PageUp/PageDown.
+    pub detail_view_height: u16,
     pub detail_loading: bool,
 }
 
@@ -154,6 +159,8 @@ impl App {
             theme_selected: 0,
             detail: None,
             detail_scroll: 0,
+            detail_line_count: 0,
+            detail_view_height: 0,
             detail_loading: false,
         }
     }
@@ -347,6 +354,8 @@ impl App {
         };
         self.detail = None;
         self.detail_scroll = 0;
+        self.detail_line_count = 0;
+        self.detail_view_height = 0;
         self.detail_loading = true;
         self.screen = Screen::Detail;
         self.status = format!("Загрузка {} #{}…", entity.content_type, entity.id);
@@ -379,6 +388,8 @@ impl App {
                 self.detail = None;
                 self.detail_loading = false;
                 self.detail_scroll = 0;
+                self.detail_line_count = 0;
+                self.detail_view_height = 0;
                 self.update_status_bar();
                 None
             }
@@ -387,27 +398,63 @@ impl App {
                 None
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                self.detail_scroll = self.detail_scroll.saturating_add(1);
+                self.move_detail_cursor(1);
                 None
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.detail_scroll = self.detail_scroll.saturating_sub(1);
+                self.move_detail_cursor(-1);
                 None
             }
             KeyCode::PageDown => {
-                self.detail_scroll = self.detail_scroll.saturating_add(10);
+                let step = self.detail_page_step() as i32;
+                self.move_detail_cursor(step);
                 None
             }
             KeyCode::PageUp => {
-                self.detail_scroll = self.detail_scroll.saturating_sub(10);
+                let step = self.detail_page_step() as i32;
+                self.move_detail_cursor(-step);
                 None
             }
             KeyCode::Home => {
                 self.detail_scroll = 0;
+                self.update_detail_status();
+                None
+            }
+            KeyCode::End => {
+                self.detail_scroll = self.detail_max_cursor();
+                self.update_detail_status();
                 None
             }
             _ => None,
         }
+    }
+
+    fn detail_max_cursor(&self) -> u16 {
+        self.detail_line_count.saturating_sub(1)
+    }
+
+    fn detail_page_step(&self) -> u16 {
+        self.detail_view_height.max(1).saturating_sub(1).max(1)
+    }
+
+    fn move_detail_cursor(&mut self, delta: i32) {
+        let max = self.detail_max_cursor() as i32;
+        let next = (self.detail_scroll as i32 + delta).clamp(0, max);
+        self.detail_scroll = next as u16;
+        self.update_detail_status();
+    }
+
+    pub(crate) fn update_detail_status(&mut self) {
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let total = self.detail_line_count.max(1);
+        let line = (self.detail_scroll + 1).min(total);
+        self.status = format!(
+            "{} · {} комм. · строка {line}/{total} · j/k курсор · b браузер · Esc назад",
+            detail.title,
+            detail.comments.len()
+        );
     }
 
     fn toggle_layout(&mut self) {
@@ -791,13 +838,11 @@ impl App {
                     let _ = self.config.save();
                 }
                 self.detail_loading = false;
-                let comments = detail.comments.len();
-                self.status = format!(
-                    "{} · {} комм. · j/k скролл · b браузер · Esc назад",
-                    detail.title, comments
-                );
+                self.detail_scroll = 0;
+                self.detail_line_count = 0;
                 self.detail = Some(detail);
                 self.screen = Screen::Detail;
+                self.update_detail_status();
                 None
             }
             JobResult::EntityErr {
