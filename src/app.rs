@@ -309,7 +309,7 @@ impl App {
             }
             KeyCode::Char('r') => self.refresh_job(),
             KeyCode::Enter => self.open_selected_entity(),
-            KeyCode::Char('b') | KeyCode::Char('o') => {
+            KeyCode::Char('o') => {
                 self.open_selected_in_browser();
                 None
             }
@@ -393,7 +393,7 @@ impl App {
                 self.update_status_bar();
                 None
             }
-            KeyCode::Char('b') | KeyCode::Char('o') => {
+            KeyCode::Char('o') => {
                 self.open_selected_in_browser();
                 None
             }
@@ -451,7 +451,7 @@ impl App {
         let total = self.detail_line_count.max(1);
         let line = (self.detail_scroll + 1).min(total);
         self.status = format!(
-            "{} · {} комм. · строка {line}/{total} · j/k курсор · b браузер · Esc назад",
+            "{} · {} комм. · строка {line}/{total} · j/k курсор · o браузер · Esc назад",
             detail.title,
             detail.comments.len()
         );
@@ -669,7 +669,7 @@ impl App {
         let layout = self.config.feed_layout.label();
         let theme = self.config.color_theme.label();
         self.status = format!(
-            "[{filter}] · {count} · {layout} · {theme} · Enter карточка · b браузер · f · t · v · r · q"
+            "[{filter}] · {count} · {layout} · {theme} · Enter карточка · o браузер · f · t · v · r · q"
         );
     }
 

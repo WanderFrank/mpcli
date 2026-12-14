@@ -23,6 +23,8 @@ pub struct CommentItem {
     pub author: String,
     pub time: String,
     pub text: String,
+    pub likes_count: u64,
+    pub views_count: u64,
     pub attaches_count: u64,
     pub attach_names: Vec<String>,
 }
@@ -82,7 +84,15 @@ async fn fetch_comments(
 ) -> Result<Vec<CommentItem>, ApiError> {
     let query = CommentsQuery {
         limit: 50,
-        fields: vec!["attaches", "attachesCount", "content", "owner", "timeCreated"],
+        fields: vec![
+            "attaches",
+            "attachesCount",
+            "content",
+            "owner",
+            "timeCreated",
+            "likesCount",
+            "interactionsCounters",
+        ],
     };
     let encoded = urlencoding::encode(&serde_json::to_string(&query)?).into_owned();
     let url = format!(
@@ -268,15 +278,33 @@ fn parse_comment(value: Value) -> Option<CommentItem> {
         .and_then(|v| v.as_u64())
         .unwrap_or(attach_names.len() as u64)
         .max(attach_names.len() as u64);
+    let likes_count = value
+        .get("likesCount")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let views_count = interaction_count(&value, "read");
 
     Some(CommentItem {
         id,
         author,
         time,
         text,
+        likes_count,
+        views_count,
         attaches_count,
         attach_names,
     })
+}
+
+/// Megaplan `interactionsCounters[]` entry with `action` + `count` (views use `"read"`).
+fn interaction_count(value: &Value, action: &str) -> u64 {
+    let Some(list) = value.get("interactionsCounters").and_then(|v| v.as_array()) else {
+        return 0;
+    };
+    list.iter()
+        .find(|c| c.get("action").and_then(|a| a.as_str()) == Some(action))
+        .and_then(|c| c.get("count").and_then(|n| n.as_u64()))
+        .unwrap_or(0)
 }
 
 fn parse_attach_names(value: &Value) -> Vec<String> {

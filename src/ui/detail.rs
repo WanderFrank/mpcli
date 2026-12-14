@@ -148,12 +148,16 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
             } else {
                 c.author.as_str()
             };
-            let attach_mark = if c.attaches_count > 0 {
-                format!(" · 📎 {}", c.attaches_count)
-            } else {
-                String::new()
-            };
-            let meta = format!("{} · {}{}", author, format_time(&c.time), attach_mark);
+            let mut meta = format!("{} · {}", author, format_time(&c.time));
+            if c.likes_count > 0 {
+                meta.push_str(&format!(" · ♥ {}", c.likes_count));
+            }
+            if c.views_count > 0 {
+                meta.push_str(&format!(" · 👁 {}", c.views_count));
+            }
+            if c.attaches_count > 0 {
+                meta.push_str(&format!(" · 📎 {}", c.attaches_count));
+            }
             lines.push(Line::from(Span::styled(
                 meta,
                 Style::default()
