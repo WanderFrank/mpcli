@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod config;
+mod keys;
 mod theme;
 mod ui;
 mod url;

@@ -226,29 +226,37 @@ impl App {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Option<Job> {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            self.should_quit = true;
-            return None;
+        // Ctrl+C / Ctrl+С (same physical key on Russian layout)
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if let KeyCode::Char(c) = key.code {
+                if matches!(c, 'c' | 'C' | 'с' | 'С') {
+                    self.should_quit = true;
+                    return None;
+                }
+            }
         }
 
         match self.screen {
             Screen::Login => self.on_login_key(key),
-            Screen::Detail => self.on_detail_key(key),
+            Screen::Detail => self.on_detail_key(crate::keys::map_cmd_key(key)),
             Screen::Feed if self.logout_confirm_open => {
-                self.on_logout_confirm_key(key);
+                self.on_logout_confirm_key(crate::keys::map_cmd_key(key));
                 None
             }
+            // Free-text search: do not remap typed characters.
             Screen::Feed if self.feed_search_open => self.on_feed_search_key(key),
             Screen::Feed if self.theme_picker_open => {
-                self.on_theme_picker_key(key);
+                self.on_theme_picker_key(crate::keys::map_cmd_key(key));
                 None
             }
             Screen::Feed if self.refresh_picker_open => {
-                self.on_refresh_picker_key(key);
+                self.on_refresh_picker_key(crate::keys::map_cmd_key(key));
                 None
             }
-            Screen::Feed if self.filter_picker_open => self.on_filter_picker_key(key),
-            Screen::Feed => self.on_feed_key(key),
+            Screen::Feed if self.filter_picker_open => {
+                self.on_filter_picker_key(crate::keys::map_cmd_key(key))
+            }
+            Screen::Feed => self.on_feed_key(crate::keys::map_cmd_key(key)),
         }
     }
 
@@ -257,7 +265,12 @@ impl App {
             return None;
         }
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') if key.modifiers.is_empty() => {
+            KeyCode::Esc => {
+                self.should_quit = true;
+                None
+            }
+            // q / й — quit without remapping the whole login input.
+            KeyCode::Char('q' | 'й' | 'Й') if key.modifiers.is_empty() => {
                 self.should_quit = true;
                 None
             }
@@ -799,7 +812,7 @@ impl App {
                 self.feed_search_input.pop();
                 None
             }
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char('u' | 'г' | 'Г') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.feed_search_input.clear();
                 None
             }
