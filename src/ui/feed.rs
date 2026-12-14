@@ -22,11 +22,20 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .constraints([Constraint::Min(3), Constraint::Length(1)])
         .split(frame.area());
 
-    let title = format!(
-        "mpcli · {} · {}",
-        app.config.host,
-        app.current_filter_title()
-    );
+    let title = if app.feed_search.is_empty() {
+        format!(
+            "mpcli · {} · {}",
+            app.config.host,
+            app.current_filter_title()
+        )
+    } else {
+        format!(
+            "mpcli · {} · {} · поиск «{}»",
+            app.config.host,
+            app.current_filter_title(),
+            app.feed_search
+        )
+    };
     let block = title_block(&title, palette);
     let inner = block.inner(chunks[0]);
     let row_width = inner

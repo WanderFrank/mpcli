@@ -86,6 +86,7 @@ impl MegaplanClient {
         cfg: &Config,
         limit: u32,
         page_after: Option<&EntityLink>,
+        q: Option<&str>,
     ) -> Result<(FeedPage, Option<Config>), ApiError> {
         let filter = activity_filter(cfg);
         match feed::fetch_activity(
@@ -95,6 +96,7 @@ impl MegaplanClient {
             limit,
             filter.as_ref(),
             page_after,
+            q,
         )
         .await
         {
@@ -109,6 +111,7 @@ impl MegaplanClient {
                     limit,
                     filter.as_ref(),
                     page_after,
+                    q,
                 )
                 .await?;
                 Ok((page, Some(refreshed)))

@@ -44,6 +44,7 @@ pub enum Job {
     LoadFeed {
         kind: FeedLoadKind,
         page_after: Option<EntityLink>,
+        q: Option<String>,
     },
     LoadEntity {
         entity: EntityRef,
@@ -128,6 +129,12 @@ pub struct App {
 
     pub logout_confirm_open: bool,
 
+    pub feed_search_open: bool,
+    /// Applied server-side search query (`q` on /notification/activity).
+    pub feed_search: String,
+    /// Buffer while the search dialog is open.
+    pub feed_search_input: String,
+
     pub detail: Option<EntityDetail>,
     /// Cursor line index inside the detail card (not a blind viewport offset).
     pub detail_scroll: u16,
@@ -178,6 +185,9 @@ impl App {
             refresh_picker_open: false,
             refresh_selected: 0,
             logout_confirm_open: false,
+            feed_search_open: false,
+            feed_search: String::new(),
+            feed_search_input: String::new(),
             detail: None,
             detail_scroll: 0,
             detail_line_count: 0,
@@ -228,6 +238,7 @@ impl App {
                 self.on_logout_confirm_key(key);
                 None
             }
+            Screen::Feed if self.feed_search_open => self.on_feed_search_key(key),
             Screen::Feed if self.theme_picker_open => {
                 self.on_theme_picker_key(key);
                 None
@@ -330,6 +341,10 @@ impl App {
             }
             KeyCode::Char('L') => {
                 self.open_logout_confirm();
+                None
+            }
+            KeyCode::Char('/') => {
+                self.open_feed_search();
                 None
             }
             KeyCode::Char('f') => self.open_filter_picker(),
@@ -563,6 +578,7 @@ impl App {
         self.filter_picker_open = false;
         self.theme_picker_open = false;
         self.refresh_picker_open = false;
+        self.feed_search_open = false;
         self.logout_confirm_open = true;
     }
 
@@ -588,6 +604,7 @@ impl App {
         self.filter_picker_open = false;
         self.refresh_picker_open = false;
         self.logout_confirm_open = false;
+        self.feed_search_open = false;
         self.theme_picker_open = true;
         self.sync_theme_selection();
     }
@@ -630,6 +647,7 @@ impl App {
         self.filter_picker_open = false;
         self.theme_picker_open = false;
         self.logout_confirm_open = false;
+        self.feed_search_open = false;
         self.refresh_picker_open = true;
         self.sync_refresh_selection();
     }
@@ -673,6 +691,7 @@ impl App {
         self.theme_picker_open = false;
         self.refresh_picker_open = false;
         self.logout_confirm_open = false;
+        self.feed_search_open = false;
         self.filter_picker_open = true;
         self.sync_filter_selection();
         if self.filters.is_empty() && !self.filters_loading {
@@ -739,10 +758,77 @@ impl App {
         self.selected = 0;
         self.loading = true;
         self.status = format!("Фильтр: {}…", self.current_filter_title());
-        Some(Job::LoadFeed {
-            kind: FeedLoadKind::Reset,
-            page_after: None,
-        })
+        Some(self.load_feed_job(FeedLoadKind::Reset, None))
+    }
+
+    fn open_feed_search(&mut self) {
+        self.filter_picker_open = false;
+        self.theme_picker_open = false;
+        self.refresh_picker_open = false;
+        self.logout_confirm_open = false;
+        self.feed_search_input = self.feed_search.clone();
+        self.feed_search_open = true;
+    }
+
+    fn on_feed_search_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Esc => {
+                self.feed_search_open = false;
+                self.update_status_bar();
+                None
+            }
+            KeyCode::Enter => {
+                let next = self.feed_search_input.trim().to_string();
+                self.feed_search_open = false;
+                if next == self.feed_search {
+                    self.update_status_bar();
+                    return None;
+                }
+                self.feed_search = next;
+                self.items.clear();
+                self.selected = 0;
+                self.loading = true;
+                self.status = if self.feed_search.is_empty() {
+                    "Сброс поиска…".into()
+                } else {
+                    format!("Поиск: {}…", self.feed_search)
+                };
+                Some(self.load_feed_job(FeedLoadKind::Reset, None))
+            }
+            KeyCode::Backspace => {
+                self.feed_search_input.pop();
+                None
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.feed_search_input.clear();
+                None
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.feed_search_input.push(c);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn feed_search_param(&self) -> Option<String> {
+        let q = self.feed_search.trim();
+        if q.is_empty() {
+            None
+        } else {
+            Some(q.to_string())
+        }
+    }
+
+    fn load_feed_job(&self, kind: FeedLoadKind, page_after: Option<EntityLink>) -> Job {
+        Job::LoadFeed {
+            kind,
+            page_after,
+            q: self.feed_search_param(),
+        }
     }
 
     fn sync_filter_selection(&mut self) {
@@ -769,10 +855,7 @@ impl App {
         }
         self.loading = true;
         self.status = "Обновление…".into();
-        Some(Job::LoadFeed {
-            kind: FeedLoadKind::Reset,
-            page_after: None,
-        })
+        Some(self.load_feed_job(FeedLoadKind::Reset, None))
     }
 
     fn soft_refresh_job(&mut self) -> Option<Job> {
@@ -783,15 +866,13 @@ impl App {
             || self.theme_picker_open
             || self.refresh_picker_open
             || self.logout_confirm_open
+            || self.feed_search_open
         {
             return None;
         }
         self.loading = true;
         self.status = "Автообновление…".into();
-        Some(Job::LoadFeed {
-            kind: FeedLoadKind::MergeNew,
-            page_after: None,
-        })
+        Some(self.load_feed_job(FeedLoadKind::MergeNew, None))
     }
 
     fn maybe_load_more(&mut self) -> Option<Job> {
@@ -805,10 +886,7 @@ impl App {
         let page_after = self.items.last().map(|n| n.link());
         self.loading_more = true;
         self.status = "Догрузка…".into();
-        Some(Job::LoadFeed {
-            kind: FeedLoadKind::More,
-            page_after,
-        })
+        Some(self.load_feed_job(FeedLoadKind::More, page_after))
     }
 
     pub fn tick_job(&mut self) -> Option<Job> {
@@ -821,6 +899,7 @@ impl App {
             || self.theme_picker_open
             || self.refresh_picker_open
             || self.logout_confirm_open
+            || self.feed_search_open
         {
             return None;
         }
@@ -842,8 +921,13 @@ impl App {
         let layout = self.config.feed_layout.label();
         let theme = self.config.color_theme.label();
         let refresh = self.config.refresh_interval.label();
+        let search = if self.feed_search.is_empty() {
+            String::new()
+        } else {
+            format!(" · поиск «{}»", self.feed_search)
+        };
         self.status = format!(
-            "[{filter}] · {count} · {layout} · {theme} · авто {refresh} · Enter · o · f · t · a · v · r · L выход · q"
+            "[{filter}] · {count} · {layout} · {theme} · авто {refresh}{search} · / поиск · Enter · o · f · t · a · v · r · L · q"
         );
     }
 
@@ -895,10 +979,7 @@ impl App {
                 } else {
                     self.loading = true;
                     self.status = format!("Фильтр: {}…", self.current_filter_title());
-                    Some(Job::LoadFeed {
-                        kind: FeedLoadKind::Reset,
-                        page_after: None,
-                    })
+                    Some(self.load_feed_job(FeedLoadKind::Reset, None))
                 }
             }
             JobResult::FiltersErr {
@@ -913,10 +994,7 @@ impl App {
                 } else if !self.filter_picker_open {
                     // Still try to load feed with saved filter id.
                     self.loading = true;
-                    Some(Job::LoadFeed {
-                        kind: FeedLoadKind::Reset,
-                        page_after: None,
-                    })
+                    Some(self.load_feed_job(FeedLoadKind::Reset, None))
                 } else {
                     None
                 }
@@ -1095,6 +1173,9 @@ impl App {
         self.theme_picker_open = false;
         self.refresh_picker_open = false;
         self.logout_confirm_open = false;
+        self.feed_search_open = false;
+        self.feed_search.clear();
+        self.feed_search_input.clear();
         self.detail = None;
         self.detail_scroll = 0;
         self.detail_line_count = 0;
@@ -1135,9 +1216,13 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                 need_login: false,
             },
         },
-        Job::LoadFeed { kind, page_after } => {
+        Job::LoadFeed {
+            kind,
+            page_after,
+            q,
+        } => {
             match client
-                .activity(cfg, PAGE_LIMIT, page_after.as_ref())
+                .activity(cfg, PAGE_LIMIT, page_after.as_ref(), q.as_deref())
                 .await
             {
                 Ok((page, refreshed)) => JobResult::FeedOk {

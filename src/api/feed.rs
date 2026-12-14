@@ -20,6 +20,8 @@ struct ActivityQuery<'a> {
     filter: Option<&'a EntityLink>,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_after: Option<&'a EntityLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    q: Option<&'a str>,
 }
 
 pub async fn fetch_activity(
@@ -29,12 +31,14 @@ pub async fn fetch_activity(
     limit: u32,
     filter: Option<&EntityLink>,
     page_after: Option<&EntityLink>,
+    q: Option<&str>,
 ) -> Result<FeedPage, ApiError> {
     let query = ActivityQuery {
         limit,
         only_notifications: true,
         filter,
         page_after,
+        q: q.filter(|s| !s.is_empty()),
     };
     let encoded = urlencoding_json(&query)?;
     let url = format!(
