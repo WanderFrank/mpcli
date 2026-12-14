@@ -2,6 +2,11 @@
 name = "mpcli"
 version = "0.1.0"
 edition = "2024"
+description = "TUI client for Megaplan activity feed and internal chats"
+license = "MIT"
+readme = "README.md"
+keywords = ["tui", "megaplan", "ratatui", "cli"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 chrono = { version = "0.4.46", features = ["serde"] }
