@@ -138,6 +138,8 @@ refresh_interval = "mins_10"  # secs_30 | secs_60 | mins_2 | mins_5 | mins_10 | 
 | Midnight | да |
 | Nord | да |
 | Solar | да (светлая) |
+| Paper | да (светлая) |
+| Dawn | да (светлая) |
 | Dracula | да |
 | Gruvbox | да |
 | Forest | да |
