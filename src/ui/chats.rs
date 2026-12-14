@@ -19,7 +19,14 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .constraints([Constraint::Min(3), Constraint::Length(1)])
         .split(frame.area());
 
-    let title = format!("mpcli · {} · чаты", app.config.host);
+    let title = if app.chat_search.is_empty() {
+        format!("mpcli · {} · чаты", app.config.host)
+    } else {
+        format!(
+            "mpcli · {} · чаты · поиск «{}»",
+            app.config.host, app.chat_search
+        )
+    };
     let block = title_block(&title, palette);
     let inner = block.inner(chunks[0]);
     let row_width = inner
@@ -57,7 +64,9 @@ fn chat_lines(
     let pin = if chat.is_attached { "*" } else { " " };
     let time = format_time(Some(chat.time.as_str()));
     let mut meta_extra = String::new();
-    if chat.is_private {
+    if chat.is_employee() {
+        meta_extra.push_str(" · сотрудник");
+    } else if chat.is_private {
         meta_extra.push_str(" · личн");
     }
     if chat.unread_count > 0 {

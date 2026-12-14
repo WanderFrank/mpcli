@@ -94,7 +94,7 @@ fn dispatch(app: &mut App, job: Job, job_tx: &mpsc::UnboundedSender<JobResult>) 
         Job::LoadFilters => {
             app.filters_loading = true;
         }
-        Job::LoadEntity { .. } => {
+        Job::LoadEntity { .. } | Job::StartChat { .. } => {
             app.detail_loading = true;
         }
         Job::LoadMoreComments { .. } => {

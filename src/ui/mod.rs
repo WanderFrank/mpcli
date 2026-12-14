@@ -40,6 +40,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             if app.logout_confirm_open {
                 logout::draw(frame, app);
             }
+            if app.chat_search_open {
+                search::draw(frame, app);
+            }
         }
     }
 }

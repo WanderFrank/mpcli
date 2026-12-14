@@ -184,31 +184,86 @@ impl MegaplanClient {
         cfg: &Config,
         limit: u32,
         page_after: Option<&EntityLink>,
+        q: Option<&str>,
     ) -> Result<(ChatsPage, Option<Config>), ApiError> {
-        match chats::fetch_chats(
-            &self.http,
-            &cfg.host,
-            &cfg.access_token,
-            limit,
-            page_after,
-        )
-        .await
-        {
+        match self.chats_once(cfg, limit, page_after, q).await {
             Ok(page) => Ok((page, None)),
             Err(ApiError::Unauthorized) => {
                 let refreshed = self.refresh_config(cfg).await?;
-                let page = chats::fetch_chats(
-                    &self.http,
-                    &refreshed.host,
-                    &refreshed.access_token,
-                    limit,
-                    page_after,
-                )
-                .await?;
+                let page = self
+                    .chats_once(&refreshed, limit, page_after, q)
+                    .await?;
                 Ok((page, Some(refreshed)))
             }
             Err(e) => Err(e),
         }
+    }
+
+    async fn chats_once(
+        &self,
+        cfg: &Config,
+        limit: u32,
+        page_after: Option<&EntityLink>,
+        q: Option<&str>,
+    ) -> Result<ChatsPage, ApiError> {
+        match q.filter(|s| !s.is_empty()) {
+            Some(query) => {
+                chats::search_chats(
+                    &self.http,
+                    &cfg.host,
+                    &cfg.access_token,
+                    query,
+                    limit,
+                    page_after,
+                )
+                .await
+            }
+            None => {
+                chats::fetch_chats(
+                    &self.http,
+                    &cfg.host,
+                    &cfg.access_token,
+                    limit,
+                    page_after,
+                )
+                .await
+            }
+        }
+    }
+
+    pub async fn start_chat(
+        &self,
+        cfg: &Config,
+        employee_id: &str,
+    ) -> Result<(crate::url::EntityRef, Option<Config>), ApiError> {
+        match self.start_chat_once(cfg, employee_id).await {
+            Ok(entity) => Ok((entity, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let entity = self.start_chat_once(&refreshed, employee_id).await?;
+                Ok((entity, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn start_chat_once(
+        &self,
+        cfg: &Config,
+        employee_id: &str,
+    ) -> Result<crate::url::EntityRef, ApiError> {
+        let topic_id = chats::start_chat_with_employee(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            employee_id,
+        )
+        .await?;
+        Ok(crate::url::EntityRef {
+            content_type: "Topic".into(),
+            id: topic_id,
+            subject: None,
+        })
     }
 }
 

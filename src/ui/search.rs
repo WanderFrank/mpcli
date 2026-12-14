@@ -1,7 +1,7 @@
 use ratatui::prelude::*;
 use ratatui::widgets::{Clear, Paragraph};
 
-use crate::app::App;
+use crate::app::{App, Screen};
 use crate::ui::widgets::title_block;
 
 pub fn draw(frame: &mut Frame, app: &App) {
@@ -9,7 +9,20 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let area = centered_rect(60, 8, frame.area());
     frame.render_widget(Clear, area);
 
-    let block = title_block("Поиск по ленте", palette);
+    let (title, active_query, input) = match app.screen {
+        Screen::Chats => (
+            "Поиск по чатам",
+            app.chat_search.as_str(),
+            app.chat_search_input.as_str(),
+        ),
+        _ => (
+            "Поиск по ленте",
+            app.feed_search.as_str(),
+            app.feed_search_input.as_str(),
+        ),
+    };
+
+    let block = title_block(title, palette);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -23,20 +36,20 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ])
         .split(inner);
 
-    let active = if app.feed_search.is_empty() {
+    let active = if active_query.is_empty() {
         "сейчас: без поиска".to_string()
     } else {
-        format!("сейчас: «{}»", app.feed_search)
+        format!("сейчас: «{active_query}»")
     };
     frame.render_widget(
         Paragraph::new(active).style(Style::default().fg(palette.hint)),
         chunks[0],
     );
 
-    let input = if app.feed_search_input.is_empty() {
+    let input = if input.is_empty() {
         " ".to_string()
     } else {
-        app.feed_search_input.clone()
+        input.to_string()
     };
     frame.render_widget(
         Paragraph::new(input).style(

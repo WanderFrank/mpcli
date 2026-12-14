@@ -98,8 +98,9 @@ refresh_interval = "mins_10"  # secs_30 | secs_60 | mins_2 | mins_5 | mins_10 | 
 | `j` / `k` или стрелки | Навигация |
 | `PageUp` / `PageDown` / `Ctrl+U` / `Ctrl+D` | Быстрый скролл |
 | `Home` / `End` | В начало / в конец |
-| `Enter` | Карточка чата (тред комментариев) |
+| `Enter` | Карточка чата (тред комментариев); у сотрудника — открыть/создать чат |
 | `o` | Открыть чат в браузере (`/discuss/chat/{id}/`) |
+| `/` | Поиск по чатам (группы + сотрудники) |
 | `r` | Обновить список |
 | `Tab` | Вернуться к ленте |
 | `L` | Выйти из аккаунта (с подтверждением) |
@@ -149,5 +150,6 @@ refresh_interval = "mins_10"  # secs_30 | secs_60 | mins_2 | mins_5 | mins_10 | 
 - `GET /api/v3/notificationFilter` — список фильтров
 - `GET /api/v3/notification/activity` — лента (query — JSON-объект, как у фронта)
 - `GET /api/v3/topic/attachedFirst` — внутренние чаты (Topic)
+- `GET /api/v3/autocomplete` с `endpoint=/api/v3/chatListSearch` — поиск чатов и сотрудников
 
 Ссылки на сущности строятся по тем же правилам, что `generateUrlByEntity` во фронте Мегаплана. Topic открывается как `/discuss/chat/{id}/`. Если тип неизвестен или `subject` пуст — открывается карточка в UI ленты `/notifications/filter/…`.

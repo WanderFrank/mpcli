@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::api::chats::{ChatItem, ChatsPage, CHATS_PAGE_LIMIT};
+use crate::api::chats::{ChatItem, ChatsPage, CHATS_PAGE_LIMIT, CHATS_SEARCH_LIMIT};
 use crate::api::client::MegaplanClient;
 use crate::api::entity::{CommentsPage, EntityDetail};
 use crate::api::feed::FeedPage;
@@ -63,9 +63,14 @@ pub enum Job {
     LoadChats {
         kind: ChatLoadKind,
         page_after: Option<EntityLink>,
+        q: Option<String>,
     },
     LoadEntity {
         entity: EntityRef,
+    },
+    /// Create/reopen a private Topic with an employee, then open its detail.
+    StartChat {
+        employee_id: String,
     },
     LoadMoreComments {
         content_type: String,
@@ -168,6 +173,10 @@ pub struct App {
     pub chat_loading: bool,
     pub chat_loading_more: bool,
     pub chats_loaded: bool,
+    pub chat_search_open: bool,
+    /// Applied server-side chat search (`querySearch` via /autocomplete).
+    pub chat_search: String,
+    pub chat_search_input: String,
 
     pub detail: Option<EntityDetail>,
     /// Where Esc from detail returns (`Feed` or `Chats`).
@@ -230,6 +239,9 @@ impl App {
             chat_loading: false,
             chat_loading_more: false,
             chats_loaded: false,
+            chat_search_open: false,
+            chat_search: String::new(),
+            chat_search_input: String::new(),
             detail: None,
             detail_return: DetailReturn::Feed,
             detail_scroll: 0,
@@ -300,6 +312,7 @@ impl App {
                 self.on_filter_picker_key(crate::keys::map_cmd_key(key))
             }
             Screen::Feed => self.on_feed_key(crate::keys::map_cmd_key(key)),
+            Screen::Chats if self.chat_search_open => self.on_chat_search_key(key),
             Screen::Chats => self.on_chats_key(crate::keys::map_cmd_key(key)),
         }
     }
@@ -476,6 +489,10 @@ impl App {
                 self.open_logout_confirm();
                 None
             }
+            KeyCode::Char('/') => {
+                self.open_chat_search();
+                None
+            }
             KeyCode::Char('r') => self.refresh_chats_job(),
             KeyCode::Enter => self.open_selected_chat(),
             KeyCode::Char('o') => {
@@ -522,14 +539,12 @@ impl App {
 
     fn switch_to_chats(&mut self) -> Option<Job> {
         self.close_feed_overlays();
+        self.chat_search_open = false;
         self.screen = Screen::Chats;
         if !self.chats_loaded {
             self.chat_loading = true;
             self.status = "Загрузка чатов…".into();
-            Some(Job::LoadChats {
-                kind: ChatLoadKind::Reset,
-                page_after: None,
-            })
+            Some(self.load_chats_job(ChatLoadKind::Reset, None))
         } else {
             self.update_chats_status_bar();
             None
@@ -537,6 +552,7 @@ impl App {
     }
 
     fn switch_to_feed(&mut self) {
+        self.chat_search_open = false;
         self.screen = Screen::Feed;
         self.update_status_bar();
     }
@@ -566,6 +582,19 @@ impl App {
             self.status = "Нет выбранного чата".into();
             return None;
         };
+        if !item.is_topic() {
+            let employee_id = item.id.clone();
+            self.detail = None;
+            self.detail_return = DetailReturn::Chats;
+            self.detail_scroll = 0;
+            self.detail_line_count = 0;
+            self.detail_view_height = 0;
+            self.detail_loading = true;
+            self.detail_comments_loading = false;
+            self.screen = Screen::Detail;
+            self.status = format!("Открытие чата с {}…", item.title);
+            return Some(Job::StartChat { employee_id });
+        }
         let link = item.link();
         let entity = EntityRef {
             content_type: link.content_type,
@@ -786,6 +815,7 @@ impl App {
         self.theme_picker_open = false;
         self.refresh_picker_open = false;
         self.feed_search_open = false;
+        self.chat_search_open = false;
         self.logout_confirm_open = true;
     }
 
@@ -984,6 +1014,12 @@ impl App {
         self.feed_search_open = true;
     }
 
+    fn open_chat_search(&mut self) {
+        self.logout_confirm_open = false;
+        self.chat_search_input = self.chat_search.clone();
+        self.chat_search_open = true;
+    }
+
     fn on_feed_search_key(&mut self, key: KeyEvent) -> Option<Job> {
         match key.code {
             KeyCode::Esc => {
@@ -1028,8 +1064,61 @@ impl App {
         }
     }
 
+    fn on_chat_search_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Esc => {
+                self.chat_search_open = false;
+                self.update_chats_status_bar();
+                None
+            }
+            KeyCode::Enter => {
+                let next = self.chat_search_input.trim().to_string();
+                self.chat_search_open = false;
+                if next == self.chat_search {
+                    self.update_chats_status_bar();
+                    return None;
+                }
+                self.chat_search = next;
+                self.chat_items.clear();
+                self.chat_selected = 0;
+                self.chat_loading = true;
+                self.status = if self.chat_search.is_empty() {
+                    "Сброс поиска чатов…".into()
+                } else {
+                    format!("Поиск чатов: {}…", self.chat_search)
+                };
+                Some(self.load_chats_job(ChatLoadKind::Reset, None))
+            }
+            KeyCode::Backspace => {
+                self.chat_search_input.pop();
+                None
+            }
+            KeyCode::Char('u' | 'г' | 'Г') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.chat_search_input.clear();
+                None
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.chat_search_input.push(c);
+                None
+            }
+            _ => None,
+        }
+    }
+
     fn feed_search_param(&self) -> Option<String> {
         let q = self.feed_search.trim();
+        if q.is_empty() {
+            None
+        } else {
+            Some(q.to_string())
+        }
+    }
+
+    fn chat_search_param(&self) -> Option<String> {
+        let q = self.chat_search.trim();
         if q.is_empty() {
             None
         } else {
@@ -1042,6 +1131,14 @@ impl App {
             kind,
             page_after,
             q: self.feed_search_param(),
+        }
+    }
+
+    fn load_chats_job(&self, kind: ChatLoadKind, page_after: Option<EntityLink>) -> Job {
+        Job::LoadChats {
+            kind,
+            page_after,
+            q: self.chat_search_param(),
         }
     }
 
@@ -1087,11 +1184,12 @@ impl App {
             return None;
         }
         self.chat_loading = true;
-        self.status = "Обновление чатов…".into();
-        Some(Job::LoadChats {
-            kind: ChatLoadKind::Reset,
-            page_after: None,
-        })
+        self.status = if self.chat_search.is_empty() {
+            "Обновление чатов…".into()
+        } else {
+            format!("Обновление поиска «{}»…", self.chat_search)
+        };
+        Some(self.load_chats_job(ChatLoadKind::Reset, None))
     }
 
     fn soft_refresh_job(&mut self) -> Option<Job> {
@@ -1140,10 +1238,7 @@ impl App {
         let page_after = self.chat_items.last().map(|c| c.link());
         self.chat_loading_more = true;
         self.status = "Догрузка чатов…".into();
-        Some(Job::LoadChats {
-            kind: ChatLoadKind::More,
-            page_after,
-        })
+        Some(self.load_chats_job(ChatLoadKind::More, page_after))
     }
 
     pub fn tick_job(&mut self) -> Option<Job> {
@@ -1197,8 +1292,13 @@ impl App {
         } else {
             ""
         };
+        let search = if self.chat_search.is_empty() {
+            String::new()
+        } else {
+            format!(" · поиск «{}»", self.chat_search)
+        };
         self.status = format!(
-            "чаты · {count}{more} · Enter карточка · o · Tab лента · r · L · q"
+            "чаты · {count}{more}{search} · / поиск · Enter · o · Tab лента · r · L · q"
         );
     }
 
@@ -1224,6 +1324,9 @@ impl App {
                 self.chat_loading = false;
                 self.chat_loading_more = false;
                 self.chats_loaded = false;
+                self.chat_search_open = false;
+                self.chat_search.clear();
+                self.chat_search_input.clear();
                 self.detail_return = DetailReturn::Feed;
                 self.filters_loading = true;
                 Some(Job::LoadFilters)
@@ -1375,6 +1478,11 @@ impl App {
                 self.chat_loading_more = false;
                 self.chats_loaded = true;
 
+                let page_limit = if self.chat_search.is_empty() {
+                    CHATS_PAGE_LIMIT
+                } else {
+                    CHATS_SEARCH_LIMIT
+                };
                 match kind {
                     ChatLoadKind::Reset => {
                         self.chat_has_more = page
@@ -1382,8 +1490,7 @@ impl App {
                             .as_ref()
                             .and_then(|p| p.has_more_next)
                             .unwrap_or(
-                                !page.items.is_empty()
-                                    && page.items.len() as u32 >= CHATS_PAGE_LIMIT,
+                                !page.items.is_empty() && page.items.len() as u32 >= page_limit,
                             );
                         let stay_top = self.chat_selected == 0;
                         let old_id = self
@@ -1407,8 +1514,7 @@ impl App {
                             .as_ref()
                             .and_then(|p| p.has_more_next)
                             .unwrap_or(
-                                !page.items.is_empty()
-                                    && page.items.len() as u32 >= CHATS_PAGE_LIMIT,
+                                !page.items.is_empty() && page.items.len() as u32 >= page_limit,
                             );
                         let existing: std::collections::HashSet<_> =
                             self.chat_items.iter().map(|c| c.id.clone()).collect();
@@ -1544,6 +1650,9 @@ impl App {
         self.chat_loading = false;
         self.chat_loading_more = false;
         self.chats_loaded = false;
+        self.chat_search_open = false;
+        self.chat_search.clear();
+        self.chat_search_input.clear();
         self.detail = None;
         self.detail_return = DetailReturn::Feed;
         self.detail_scroll = 0;
@@ -1609,9 +1718,18 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                 },
             }
         }
-        Job::LoadChats { kind, page_after } => {
+        Job::LoadChats {
+            kind,
+            page_after,
+            q,
+        } => {
+            let limit = if q.as_ref().is_some_and(|s| !s.is_empty()) {
+                CHATS_SEARCH_LIMIT
+            } else {
+                CHATS_PAGE_LIMIT
+            };
             match client
-                .chats(cfg, CHATS_PAGE_LIMIT, page_after.as_ref())
+                .chats(cfg, limit, page_after.as_ref(), q.as_deref())
                 .await
             {
                 Ok((page, refreshed)) => JobResult::ChatsOk {
@@ -1629,6 +1747,33 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                 },
             }
         }
+        Job::StartChat { employee_id } => match client.start_chat(cfg, &employee_id).await {
+            Ok((entity, refreshed_start)) => {
+                let cfg_for_detail = refreshed_start.as_ref().unwrap_or(cfg);
+                match client.entity_detail(cfg_for_detail, &entity).await {
+                    Ok((detail, refreshed_detail)) => JobResult::EntityOk {
+                        detail,
+                        refreshed: refreshed_detail.or(refreshed_start),
+                    },
+                    Err(ApiError::Unauthorized) => JobResult::EntityErr {
+                        message: "Сессия истекла — войдите снова".into(),
+                        need_login: true,
+                    },
+                    Err(e) => JobResult::EntityErr {
+                        message: format_err(e),
+                        need_login: false,
+                    },
+                }
+            }
+            Err(ApiError::Unauthorized) => JobResult::EntityErr {
+                message: "Сессия истекла — войдите снова".into(),
+                need_login: true,
+            },
+            Err(e) => JobResult::EntityErr {
+                message: format_err(e),
+                need_login: false,
+            },
+        },
         Job::LoadEntity { entity } => match client.entity_detail(cfg, &entity).await {
             Ok((detail, refreshed)) => JobResult::EntityOk { detail, refreshed },
             Err(ApiError::Unauthorized) => JobResult::EntityErr {
