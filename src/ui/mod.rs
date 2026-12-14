@@ -1,0 +1,24 @@
+pub mod feed;
+pub mod filters;
+pub mod login;
+pub mod themes;
+pub mod widgets;
+
+use ratatui::Frame;
+
+use crate::app::{App, Screen};
+
+pub fn draw(frame: &mut Frame, app: &App) {
+    match app.screen {
+        Screen::Login => login::draw(frame, app),
+        Screen::Feed => {
+            feed::draw(frame, app);
+            if app.filter_picker_open {
+                filters::draw(frame, app);
+            }
+            if app.theme_picker_open {
+                themes::draw(frame, app);
+            }
+        }
+    }
+}

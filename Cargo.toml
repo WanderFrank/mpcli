@@ -1,0 +1,21 @@
+[package]
+name = "mpcli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = { version = "0.4.46", features = ["serde"] }
+crossterm = "0.29.0"
+dirs = "7.0.0"
+html2text = "0.17.4"
+open = "5.4.5"
+ratatui = "0.30.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+textwrap = "0.16.4"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time"] }
+toml = "1.2.3"
+unicode-width = "0.2.3"
+urlencoding = "2.1.3"
