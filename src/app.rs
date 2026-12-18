@@ -6,6 +6,9 @@ use crate::api::chats::{ChatItem, ChatsPage, CHATS_PAGE_LIMIT, CHATS_SEARCH_LIMI
 use crate::api::client::MegaplanClient;
 use crate::api::entity::{CommentsPage, EntityDetail};
 use crate::api::feed::FeedPage;
+use crate::api::processes::{
+    DealItem, DealsPage, ProcessFilterItem, ProgramItem, DEALS_PAGE_LIMIT,
+};
 use crate::api::types::{EntityLink, Notification, NotificationFilter};
 use crate::api::ApiError;
 use crate::config::Config;
@@ -18,6 +21,7 @@ pub enum Screen {
     Login,
     Feed,
     Chats,
+    Processes,
     Detail,
 }
 
@@ -25,6 +29,7 @@ pub enum Screen {
 pub enum DetailReturn {
     Feed,
     Chats,
+    Processes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +52,12 @@ pub enum ChatLoadKind {
     More,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DealLoadKind {
+    Reset,
+    More,
+}
+
 #[derive(Debug)]
 pub enum Job {
     Login {
@@ -64,6 +75,14 @@ pub enum Job {
         kind: ChatLoadKind,
         page_after: Option<EntityLink>,
         q: Option<String>,
+    },
+    LoadPrograms,
+    LoadProcessFilters {
+        program_id: String,
+    },
+    LoadDeals {
+        kind: DealLoadKind,
+        page_after: Option<EntityLink>,
     },
     LoadEntity {
         entity: EntityRef,
@@ -106,6 +125,31 @@ pub enum JobResult {
         refreshed: Option<Config>,
     },
     ChatsErr {
+        message: String,
+        need_login: bool,
+    },
+    ProgramsOk {
+        programs: Vec<ProgramItem>,
+        refreshed: Option<Config>,
+    },
+    ProgramsErr {
+        message: String,
+        need_login: bool,
+    },
+    ProcessFiltersOk {
+        filters: Vec<ProcessFilterItem>,
+        refreshed: Option<Config>,
+    },
+    ProcessFiltersErr {
+        message: String,
+        need_login: bool,
+    },
+    DealsOk {
+        kind: DealLoadKind,
+        page: DealsPage,
+        refreshed: Option<Config>,
+    },
+    DealsErr {
         message: String,
         need_login: bool,
     },
@@ -178,8 +222,25 @@ pub struct App {
     pub chat_search: String,
     pub chat_search_input: String,
 
+    pub programs: Vec<ProgramItem>,
+    pub scheme_picker_open: bool,
+    pub scheme_selected: usize,
+    pub programs_loading: bool,
+
+    pub process_filters: Vec<ProcessFilterItem>,
+    pub process_filter_picker_open: bool,
+    pub process_filter_selected: usize,
+    pub process_filters_loading: bool,
+
+    pub deal_items: Vec<DealItem>,
+    pub deal_selected: usize,
+    pub deal_has_more: bool,
+    pub deal_loading: bool,
+    pub deal_loading_more: bool,
+    pub processes_loaded: bool,
+
     pub detail: Option<EntityDetail>,
-    /// Where Esc from detail returns (`Feed` or `Chats`).
+    /// Where Esc from detail returns (`Feed`, `Chats`, or `Processes`).
     pub detail_return: DetailReturn,
     /// Cursor line index inside the detail card (not a blind viewport offset).
     pub detail_scroll: u16,
@@ -242,6 +303,20 @@ impl App {
             chat_search_open: false,
             chat_search: String::new(),
             chat_search_input: String::new(),
+            programs: Vec::new(),
+            scheme_picker_open: false,
+            scheme_selected: 0,
+            programs_loading: false,
+            process_filters: Vec::new(),
+            process_filter_picker_open: false,
+            process_filter_selected: 0,
+            process_filters_loading: false,
+            deal_items: Vec::new(),
+            deal_selected: 0,
+            deal_has_more: false,
+            deal_loading: false,
+            deal_loading_more: false,
+            processes_loaded: false,
             detail: None,
             detail_return: DetailReturn::Feed,
             detail_scroll: 0,
@@ -293,12 +368,14 @@ impl App {
 
         match self.screen {
             Screen::Login => self.on_login_key(key),
-            Screen::Feed | Screen::Chats | Screen::Detail if self.theme_picker_open => {
+            Screen::Feed | Screen::Chats | Screen::Processes | Screen::Detail
+                if self.theme_picker_open =>
+            {
                 self.on_theme_picker_key(crate::keys::map_cmd_key(key));
                 None
             }
             Screen::Detail => self.on_detail_key(crate::keys::map_cmd_key(key)),
-            Screen::Feed | Screen::Chats if self.logout_confirm_open => {
+            Screen::Feed | Screen::Chats | Screen::Processes if self.logout_confirm_open => {
                 self.on_logout_confirm_key(crate::keys::map_cmd_key(key));
                 None
             }
@@ -314,6 +391,13 @@ impl App {
             Screen::Feed => self.on_feed_key(crate::keys::map_cmd_key(key)),
             Screen::Chats if self.chat_search_open => self.on_chat_search_key(key),
             Screen::Chats => self.on_chats_key(crate::keys::map_cmd_key(key)),
+            Screen::Processes if self.scheme_picker_open => {
+                self.on_scheme_picker_key(crate::keys::map_cmd_key(key))
+            }
+            Screen::Processes if self.process_filter_picker_open => {
+                self.on_process_filter_picker_key(crate::keys::map_cmd_key(key))
+            }
+            Screen::Processes => self.on_processes_key(crate::keys::map_cmd_key(key)),
         }
     }
 
@@ -481,10 +565,7 @@ impl App {
                 self.should_quit = true;
                 None
             }
-            KeyCode::Tab => {
-                self.switch_to_feed();
-                None
-            }
+            KeyCode::Tab => self.switch_to_processes(),
             KeyCode::Char('L') => {
                 self.open_logout_confirm();
                 None
@@ -543,6 +624,7 @@ impl App {
 
     fn switch_to_chats(&mut self) -> Option<Job> {
         self.close_feed_overlays();
+        self.close_process_overlays();
         self.chat_search_open = false;
         self.screen = Screen::Chats;
         if !self.chats_loaded {
@@ -555,8 +637,16 @@ impl App {
         }
     }
 
+    fn switch_to_processes(&mut self) -> Option<Job> {
+        self.chat_search_open = false;
+        self.close_process_overlays();
+        self.screen = Screen::Processes;
+        self.enter_processes()
+    }
+
     fn switch_to_feed(&mut self) {
         self.chat_search_open = false;
+        self.close_process_overlays();
         self.screen = Screen::Feed;
         self.update_status_bar();
     }
@@ -567,6 +657,92 @@ impl App {
         self.refresh_picker_open = false;
         self.logout_confirm_open = false;
         self.feed_search_open = false;
+    }
+
+    fn close_process_overlays(&mut self) {
+        self.scheme_picker_open = false;
+        self.process_filter_picker_open = false;
+        self.theme_picker_open = false;
+        self.logout_confirm_open = false;
+    }
+
+    fn enter_processes(&mut self) -> Option<Job> {
+        if self.config.process_program_id.is_empty() || self.programs.is_empty() {
+            self.programs_loading = true;
+            self.status = "Загрузка схем…".into();
+            Some(Job::LoadPrograms)
+        } else if !self.processes_loaded {
+            self.deal_loading = true;
+            self.status = format!("Загрузка процессов · {}…", self.current_program_title());
+            Some(self.load_deals_job(DealLoadKind::Reset, None))
+        } else {
+            self.update_processes_status_bar();
+            None
+        }
+    }
+
+    fn on_processes_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => {
+                self.should_quit = true;
+                None
+            }
+            KeyCode::Tab => {
+                self.switch_to_feed();
+                None
+            }
+            KeyCode::Char('L') => {
+                self.open_logout_confirm();
+                None
+            }
+            KeyCode::Char('s') => self.open_scheme_picker(),
+            KeyCode::Char('f') => self.open_process_filter_picker(),
+            KeyCode::Char('t') => {
+                self.open_theme_picker();
+                None
+            }
+            KeyCode::Char('r') => self.refresh_deals_job(),
+            KeyCode::Enter => self.open_selected_deal(),
+            KeyCode::Char('o') => {
+                self.open_selected_deal_in_browser();
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.move_deal_selection(1);
+                self.maybe_load_more_deals()
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.move_deal_selection(-1);
+                None
+            }
+            KeyCode::PageDown => {
+                self.move_deal_selection(10);
+                self.maybe_load_more_deals()
+            }
+            KeyCode::PageUp => {
+                self.move_deal_selection(-10);
+                None
+            }
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.move_deal_selection(10);
+                self.maybe_load_more_deals()
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.move_deal_selection(-10);
+                None
+            }
+            KeyCode::Home => {
+                self.deal_selected = 0;
+                None
+            }
+            KeyCode::End => {
+                if !self.deal_items.is_empty() {
+                    self.deal_selected = self.deal_items.len() - 1;
+                }
+                self.maybe_load_more_deals()
+            }
+            _ => None,
+        }
     }
 
     fn open_selected_entity(&mut self) -> Option<Job> {
@@ -642,8 +818,34 @@ impl App {
         self.open_url(&url);
     }
 
+    fn open_selected_deal(&mut self) -> Option<Job> {
+        let Some(item) = self.deal_items.get(self.deal_selected) else {
+            self.status = "Нет выбранного процесса".into();
+            return None;
+        };
+        let link = item.link();
+        let entity = EntityRef {
+            content_type: link.content_type,
+            id: link.id,
+            subject: None,
+        };
+        self.begin_detail(DetailReturn::Processes, entity)
+    }
+
+    fn open_selected_deal_in_browser(&mut self) {
+        let Some(item) = self.deal_items.get(self.deal_selected) else {
+            self.status = "Нет выбранного процесса".into();
+            return;
+        };
+        let url = item.browser_url(&self.config.host);
+        self.open_url(&url);
+    }
+
     fn open_detail_in_browser(&mut self) {
-        if self.detail_return == DetailReturn::Chats {
+        if matches!(
+            self.detail_return,
+            DetailReturn::Chats | DetailReturn::Processes
+        ) {
             if let Some(detail) = &self.detail {
                 let entity = EntityRef {
                     content_type: detail.content_type.clone(),
@@ -688,6 +890,10 @@ impl App {
                     DetailReturn::Chats => {
                         self.screen = Screen::Chats;
                         self.update_chats_status_bar();
+                    }
+                    DetailReturn::Processes => {
+                        self.screen = Screen::Processes;
+                        self.update_processes_status_bar();
                     }
                 }
                 None
@@ -804,6 +1010,7 @@ impl App {
         let back = match self.detail_return {
             DetailReturn::Feed => "лента",
             DetailReturn::Chats => "чаты",
+            DetailReturn::Processes => "процессы",
         };
         self.status = format!(
             "{} · {} комм.{more} · строка {line}/{total} · j/k курсор · o браузер · Esc {back}",
@@ -824,6 +1031,8 @@ impl App {
         self.refresh_picker_open = false;
         self.feed_search_open = false;
         self.chat_search_open = false;
+        self.scheme_picker_open = false;
+        self.process_filter_picker_open = false;
         self.logout_confirm_open = true;
     }
 
@@ -848,6 +1057,7 @@ impl App {
     fn refresh_list_status(&mut self) {
         match self.screen {
             Screen::Chats => self.update_chats_status_bar(),
+            Screen::Processes => self.update_processes_status_bar(),
             _ => self.update_status_bar(),
         }
     }
@@ -858,6 +1068,8 @@ impl App {
         self.logout_confirm_open = false;
         self.feed_search_open = false;
         self.chat_search_open = false;
+        self.scheme_picker_open = false;
+        self.process_filter_picker_open = false;
         self.theme_picker_open = true;
         self.sync_theme_selection();
     }
@@ -899,6 +1111,7 @@ impl App {
         match self.screen {
             Screen::Detail => self.update_detail_status(),
             Screen::Chats => self.update_chats_status_bar(),
+            Screen::Processes => self.update_processes_status_bar(),
             _ => self.update_status_bar(),
         }
     }
@@ -1158,6 +1371,10 @@ impl App {
         }
     }
 
+    fn load_deals_job(&self, kind: DealLoadKind, page_after: Option<EntityLink>) -> Job {
+        Job::LoadDeals { kind, page_after }
+    }
+
     fn sync_filter_selection(&mut self) {
         self.filter_selected = self
             .filters
@@ -1186,6 +1403,16 @@ impl App {
         self.chat_selected = next as usize;
     }
 
+    fn move_deal_selection(&mut self, delta: isize) {
+        if self.deal_items.is_empty() {
+            self.deal_selected = 0;
+            return;
+        }
+        let len = self.deal_items.len() as isize;
+        let next = (self.deal_selected as isize + delta).clamp(0, len - 1);
+        self.deal_selected = next as usize;
+    }
+
     pub fn refresh_job(&mut self) -> Option<Job> {
         if self.loading || self.loading_more || self.login_busy {
             return None;
@@ -1206,6 +1433,23 @@ impl App {
             format!("Обновление поиска «{}»…", self.chat_search)
         };
         Some(self.load_chats_job(ChatLoadKind::Reset, None))
+    }
+
+    fn refresh_deals_job(&mut self) -> Option<Job> {
+        if self.deal_loading || self.deal_loading_more || self.login_busy {
+            return None;
+        }
+        if self.config.process_program_id.is_empty() {
+            self.programs_loading = true;
+            self.status = "Загрузка схем…".into();
+            return Some(Job::LoadPrograms);
+        }
+        self.deal_loading = true;
+        self.status = format!(
+            "Обновление процессов · {}…",
+            self.current_program_title()
+        );
+        Some(self.load_deals_job(DealLoadKind::Reset, None))
     }
 
     fn soft_refresh_job(&mut self) -> Option<Job> {
@@ -1261,6 +1505,199 @@ impl App {
         self.chat_loading_more = true;
         self.status = "Догрузка чатов…".into();
         Some(self.load_chats_job(ChatLoadKind::More, page_after))
+    }
+
+    fn maybe_load_more_deals(&mut self) -> Option<Job> {
+        if !self.deal_has_more
+            || self.deal_loading_more
+            || self.deal_loading
+            || self.deal_items.is_empty()
+        {
+            return None;
+        }
+        let near_end = self.deal_selected + 5 >= self.deal_items.len();
+        if !near_end {
+            return None;
+        }
+        let page_after = self.deal_items.last().map(|d| d.link());
+        self.deal_loading_more = true;
+        self.status = "Догрузка процессов…".into();
+        Some(self.load_deals_job(DealLoadKind::More, page_after))
+    }
+
+    fn open_scheme_picker(&mut self) -> Option<Job> {
+        self.process_filter_picker_open = false;
+        self.theme_picker_open = false;
+        self.logout_confirm_open = false;
+        self.scheme_picker_open = true;
+        self.sync_scheme_selection();
+        if self.programs.is_empty() && !self.programs_loading {
+            self.programs_loading = true;
+            self.status = "Загрузка схем…".into();
+            Some(Job::LoadPrograms)
+        } else {
+            None
+        }
+    }
+
+    fn sync_scheme_selection(&mut self) {
+        self.scheme_selected = self
+            .programs
+            .iter()
+            .position(|p| p.id == self.config.process_program_id)
+            .unwrap_or(0);
+    }
+
+    fn on_scheme_picker_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('s') => {
+                self.scheme_picker_open = false;
+                self.update_processes_status_bar();
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if !self.programs.is_empty() {
+                    self.scheme_selected =
+                        (self.scheme_selected + 1).min(self.programs.len() - 1);
+                }
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.scheme_selected = self.scheme_selected.saturating_sub(1);
+                None
+            }
+            KeyCode::Home => {
+                self.scheme_selected = 0;
+                None
+            }
+            KeyCode::End => {
+                if !self.programs.is_empty() {
+                    self.scheme_selected = self.programs.len() - 1;
+                }
+                None
+            }
+            KeyCode::Enter => self.apply_selected_scheme(),
+            KeyCode::Char('r') => {
+                self.programs_loading = true;
+                self.status = "Обновление схем…".into();
+                Some(Job::LoadPrograms)
+            }
+            _ => None,
+        }
+    }
+
+    fn apply_selected_scheme(&mut self) -> Option<Job> {
+        let Some(program) = self.programs.get(self.scheme_selected) else {
+            return None;
+        };
+        let id = program.id.clone();
+        if id == self.config.process_program_id && !self.process_filters.is_empty() {
+            self.scheme_picker_open = false;
+            self.update_processes_status_bar();
+            return None;
+        }
+        self.config.process_program_id = id.clone();
+        self.config.process_filter_id = "all".into();
+        let _ = self.config.save();
+        self.scheme_picker_open = false;
+        self.process_filters.clear();
+        self.deal_items.clear();
+        self.deal_selected = 0;
+        self.processes_loaded = false;
+        self.process_filters_loading = true;
+        self.status = format!("Фильтры схемы «{}»…", self.current_program_title());
+        Some(Job::LoadProcessFilters { program_id: id })
+    }
+
+    fn open_process_filter_picker(&mut self) -> Option<Job> {
+        self.scheme_picker_open = false;
+        self.theme_picker_open = false;
+        self.logout_confirm_open = false;
+        if self.config.process_program_id.is_empty() {
+            self.status = "Сначала выберите схему (s)".into();
+            return self.open_scheme_picker();
+        }
+        self.process_filter_picker_open = true;
+        self.sync_process_filter_selection();
+        if self.process_filters.is_empty() && !self.process_filters_loading {
+            let program_id = self.config.process_program_id.clone();
+            self.process_filters_loading = true;
+            self.status = "Загрузка фильтров процессов…".into();
+            Some(Job::LoadProcessFilters { program_id })
+        } else {
+            None
+        }
+    }
+
+    fn sync_process_filter_selection(&mut self) {
+        self.process_filter_selected = self
+            .process_filters
+            .iter()
+            .position(|f| f.id == self.config.process_filter_id)
+            .unwrap_or(0);
+    }
+
+    fn on_process_filter_picker_key(&mut self, key: KeyEvent) -> Option<Job> {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('f') => {
+                self.process_filter_picker_open = false;
+                self.update_processes_status_bar();
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if !self.process_filters.is_empty() {
+                    self.process_filter_selected = (self.process_filter_selected + 1)
+                        .min(self.process_filters.len() - 1);
+                }
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.process_filter_selected = self.process_filter_selected.saturating_sub(1);
+                None
+            }
+            KeyCode::Home => {
+                self.process_filter_selected = 0;
+                None
+            }
+            KeyCode::End => {
+                if !self.process_filters.is_empty() {
+                    self.process_filter_selected = self.process_filters.len() - 1;
+                }
+                None
+            }
+            KeyCode::Enter => self.apply_selected_process_filter(),
+            KeyCode::Char('r') => {
+                let program_id = self.config.process_program_id.clone();
+                self.process_filters_loading = true;
+                self.status = "Обновление фильтров процессов…".into();
+                Some(Job::LoadProcessFilters { program_id })
+            }
+            _ => None,
+        }
+    }
+
+    fn apply_selected_process_filter(&mut self) -> Option<Job> {
+        let Some(filter) = self.process_filters.get(self.process_filter_selected) else {
+            return None;
+        };
+        let id = filter.id.clone();
+        if id == self.config.process_filter_id {
+            self.process_filter_picker_open = false;
+            self.update_processes_status_bar();
+            return None;
+        }
+        self.config.process_filter_id = id;
+        let _ = self.config.save();
+        self.process_filter_picker_open = false;
+        self.deal_items.clear();
+        self.deal_selected = 0;
+        self.deal_loading = true;
+        self.status = format!(
+            "Процессы · {} · {}…",
+            self.current_program_title(),
+            self.current_process_filter_title()
+        );
+        Some(self.load_deals_job(DealLoadKind::Reset, None))
     }
 
     pub fn tick_job(&mut self) -> Option<Job> {
@@ -1320,8 +1757,52 @@ impl App {
             format!(" · поиск «{}»", self.chat_search)
         };
         self.status = format!(
-            "чаты · {count}{more}{search} · / поиск · Enter · o · Tab лента · r · L · q"
+            "чаты · {count}{more}{search} · / поиск · Enter · o · Tab процессы · r · L · q"
         );
+    }
+
+    fn update_processes_status_bar(&mut self) {
+        let count = self.deal_items.len();
+        let more = if self.deal_loading_more {
+            " · +"
+        } else if self.deal_has_more {
+            " · ↓"
+        } else {
+            ""
+        };
+        let scheme = self.current_program_title();
+        let filter = self.current_process_filter_title();
+        self.status = format!(
+            "процессы · [{scheme}] · [{filter}] · {count}{more} · s схема · f фильтр · Enter · o · Tab лента · r · L · q"
+        );
+    }
+
+    pub fn current_program_title(&self) -> String {
+        self.programs
+            .iter()
+            .find(|p| p.id == self.config.process_program_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| {
+                if self.config.process_program_id.is_empty() {
+                    "—".into()
+                } else {
+                    self.config.process_program_id.clone()
+                }
+            })
+    }
+
+    pub fn current_process_filter_title(&self) -> String {
+        self.process_filters
+            .iter()
+            .find(|f| f.id == self.config.process_filter_id)
+            .map(|f| f.display_title().to_string())
+            .unwrap_or_else(|| {
+                match self.config.process_filter_id.as_str() {
+                    "all" => "Все".into(),
+                    other if !other.is_empty() => other.to_string(),
+                    _ => "Все".into(),
+                }
+            })
     }
 
     pub fn apply_result(&mut self, result: JobResult) -> Option<Job> {
@@ -1349,6 +1830,7 @@ impl App {
                 self.chat_search_open = false;
                 self.chat_search.clear();
                 self.chat_search_input.clear();
+                self.clear_processes_state();
                 self.detail_return = DetailReturn::Feed;
                 self.filters_loading = true;
                 Some(Job::LoadFilters)
@@ -1568,6 +2050,192 @@ impl App {
                 }
                 None
             }
+            JobResult::ProgramsOk {
+                programs,
+                refreshed,
+            } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.programs_loading = false;
+                self.programs = programs;
+                if self.programs.is_empty() {
+                    self.config.process_program_id.clear();
+                    let _ = self.config.save();
+                    self.deal_items.clear();
+                    self.processes_loaded = true;
+                    self.status = "Нет активных схем процессов · s обновить".into();
+                    return None;
+                }
+                if !self
+                    .programs
+                    .iter()
+                    .any(|p| p.id == self.config.process_program_id)
+                {
+                    self.config.process_program_id = self.programs[0].id.clone();
+                    self.config.process_filter_id = "all".into();
+                    let _ = self.config.save();
+                }
+                self.sync_scheme_selection();
+                if self.scheme_picker_open {
+                    self.status = format!(
+                        "Схемы: {} шт. · Enter выбрать · Esc",
+                        self.programs.len()
+                    );
+                    None
+                } else {
+                    let program_id = self.config.process_program_id.clone();
+                    self.process_filters_loading = true;
+                    self.status = format!("Фильтры схемы «{}»…", self.current_program_title());
+                    Some(Job::LoadProcessFilters { program_id })
+                }
+            }
+            JobResult::ProgramsErr {
+                message,
+                need_login,
+            } => {
+                self.programs_loading = false;
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                }
+                None
+            }
+            JobResult::ProcessFiltersOk {
+                filters,
+                refreshed,
+            } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.process_filters_loading = false;
+                self.process_filters = filters;
+                if !self
+                    .process_filters
+                    .iter()
+                    .any(|f| f.id == self.config.process_filter_id)
+                {
+                    if let Some(all) = self.process_filters.iter().find(|f| f.id == "all") {
+                        self.config.process_filter_id = all.id.clone();
+                    } else if let Some(first) = self.process_filters.first() {
+                        self.config.process_filter_id = first.id.clone();
+                    } else {
+                        self.config.process_filter_id = "all".into();
+                    }
+                    let _ = self.config.save();
+                }
+                self.sync_process_filter_selection();
+                if self.process_filter_picker_open {
+                    self.status = format!(
+                        "Фильтры: {} шт. · Enter выбрать · Esc",
+                        self.process_filters.len()
+                    );
+                    None
+                } else if self.scheme_picker_open {
+                    None
+                } else {
+                    self.deal_loading = true;
+                    self.status = format!(
+                        "Процессы · {} · {}…",
+                        self.current_program_title(),
+                        self.current_process_filter_title()
+                    );
+                    Some(self.load_deals_job(DealLoadKind::Reset, None))
+                }
+            }
+            JobResult::ProcessFiltersErr {
+                message,
+                need_login,
+            } => {
+                self.process_filters_loading = false;
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                    None
+                } else if !self.process_filter_picker_open && !self.scheme_picker_open {
+                    self.deal_loading = true;
+                    Some(self.load_deals_job(DealLoadKind::Reset, None))
+                } else {
+                    None
+                }
+            }
+            JobResult::DealsOk {
+                kind,
+                page,
+                refreshed,
+            } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.deal_loading = false;
+                self.deal_loading_more = false;
+                self.processes_loaded = true;
+
+                match kind {
+                    DealLoadKind::Reset => {
+                        self.deal_has_more = page
+                            .pagination
+                            .as_ref()
+                            .and_then(|p| p.has_more_next)
+                            .unwrap_or(
+                                !page.items.is_empty()
+                                    && page.items.len() as u32 >= DEALS_PAGE_LIMIT,
+                            );
+                        let stay_top = self.deal_selected == 0;
+                        let old_id = self
+                            .deal_items
+                            .get(self.deal_selected)
+                            .map(|d| d.id.clone());
+                        self.deal_items = page.items;
+                        if stay_top || old_id.is_none() {
+                            self.deal_selected = 0;
+                        } else if let Some(id) = old_id {
+                            self.deal_selected = self
+                                .deal_items
+                                .iter()
+                                .position(|d| d.id == id)
+                                .unwrap_or(0);
+                        }
+                    }
+                    DealLoadKind::More => {
+                        self.deal_has_more = page
+                            .pagination
+                            .as_ref()
+                            .and_then(|p| p.has_more_next)
+                            .unwrap_or(
+                                !page.items.is_empty()
+                                    && page.items.len() as u32 >= DEALS_PAGE_LIMIT,
+                            );
+                        let existing: std::collections::HashSet<_> =
+                            self.deal_items.iter().map(|d| d.id.clone()).collect();
+                        for item in page.items {
+                            if !existing.contains(&item.id) {
+                                self.deal_items.push(item);
+                            }
+                        }
+                    }
+                }
+
+                if self.screen == Screen::Processes {
+                    self.update_processes_status_bar();
+                }
+                None
+            }
+            JobResult::DealsErr {
+                message,
+                need_login,
+            } => {
+                self.deal_loading = false;
+                self.deal_loading_more = false;
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                }
+                None
+            }
             JobResult::EntityOk { detail, refreshed } => {
                 if let Some(cfg) = refreshed {
                     self.config = cfg;
@@ -1601,6 +2269,10 @@ impl App {
                         DetailReturn::Chats => {
                             self.screen = Screen::Chats;
                             self.update_chats_status_bar();
+                        }
+                        DetailReturn::Processes => {
+                            self.screen = Screen::Processes;
+                            self.update_processes_status_bar();
                         }
                     }
                 }
@@ -1678,6 +2350,7 @@ impl App {
         self.chat_search_open = false;
         self.chat_search.clear();
         self.chat_search_input.clear();
+        self.clear_processes_state();
         self.detail = None;
         self.detail_return = DetailReturn::Feed;
         self.detail_scroll = 0;
@@ -1695,6 +2368,23 @@ impl App {
             LoginField::Username
         };
         self.screen = Screen::Login;
+    }
+
+    fn clear_processes_state(&mut self) {
+        self.programs.clear();
+        self.scheme_picker_open = false;
+        self.scheme_selected = 0;
+        self.programs_loading = false;
+        self.process_filters.clear();
+        self.process_filter_picker_open = false;
+        self.process_filter_selected = 0;
+        self.process_filters_loading = false;
+        self.deal_items.clear();
+        self.deal_selected = 0;
+        self.deal_has_more = false;
+        self.deal_loading = false;
+        self.deal_loading_more = false;
+        self.processes_loaded = false;
     }
 }
 
@@ -1770,6 +2460,75 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                     message: format_err(e),
                     need_login: false,
                 },
+            }
+        }
+        Job::LoadPrograms => match client.programs(cfg).await {
+            Ok((programs, refreshed)) => JobResult::ProgramsOk {
+                programs,
+                refreshed,
+            },
+            Err(ApiError::Unauthorized) => JobResult::ProgramsErr {
+                message: "Сессия истекла — войдите снова".into(),
+                need_login: true,
+            },
+            Err(e) => JobResult::ProgramsErr {
+                message: format_err(e),
+                need_login: false,
+            },
+        },
+        Job::LoadProcessFilters { program_id } => {
+            match client.process_filters(cfg, &program_id).await {
+                Ok((filters, refreshed)) => JobResult::ProcessFiltersOk {
+                    filters,
+                    refreshed,
+                },
+                Err(ApiError::Unauthorized) => JobResult::ProcessFiltersErr {
+                    message: "Сессия истекла — войдите снова".into(),
+                    need_login: true,
+                },
+                Err(e) => JobResult::ProcessFiltersErr {
+                    message: format_err(e),
+                    need_login: false,
+                },
+            }
+        }
+        Job::LoadDeals { kind, page_after } => {
+            let program_id = cfg.process_program_id.clone();
+            let filter_id = if cfg.process_filter_id.is_empty() {
+                "all".to_string()
+            } else {
+                cfg.process_filter_id.clone()
+            };
+            if program_id.is_empty() {
+                JobResult::DealsErr {
+                    message: "Не выбрана схема процессов".into(),
+                    need_login: false,
+                }
+            } else {
+                match client
+                    .deals(
+                        cfg,
+                        &program_id,
+                        &filter_id,
+                        DEALS_PAGE_LIMIT,
+                        page_after.as_ref(),
+                    )
+                    .await
+                {
+                    Ok((page, refreshed)) => JobResult::DealsOk {
+                        kind,
+                        page,
+                        refreshed,
+                    },
+                    Err(ApiError::Unauthorized) => JobResult::DealsErr {
+                        message: "Сессия истекла — войдите снова".into(),
+                        need_login: true,
+                    },
+                    Err(e) => JobResult::DealsErr {
+                        message: format_err(e),
+                        need_login: false,
+                    },
+                }
             }
         }
         Job::StartChat { employee_id } => match client.start_chat(cfg, &employee_id).await {

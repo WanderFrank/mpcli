@@ -94,6 +94,16 @@ fn dispatch(app: &mut App, job: Job, job_tx: &mpsc::UnboundedSender<JobResult>) 
         Job::LoadFilters => {
             app.filters_loading = true;
         }
+        Job::LoadPrograms => {
+            app.programs_loading = true;
+        }
+        Job::LoadProcessFilters { .. } => {
+            app.process_filters_loading = true;
+        }
+        Job::LoadDeals { kind, .. } => match kind {
+            app::DealLoadKind::More => app.deal_loading_more = true,
+            app::DealLoadKind::Reset => app.deal_loading = true,
+        },
         Job::LoadEntity { .. } | Job::StartChat { .. } => {
             app.detail_loading = true;
         }

@@ -4,6 +4,7 @@ pub mod client;
 pub mod entity;
 pub mod feed;
 pub mod filters;
+pub mod processes;
 pub mod types;
 
 use thiserror::Error;

@@ -19,6 +19,7 @@ fn ru_cmd_latin(c: char) -> char {
         'Д' => 'L',
         'м' | 'М' => 'v',
         'с' | 'С' => 'c',
+        'ы' | 'Ы' => 's',
         'т' => 'n',
         'Т' => 'N',
         // Physical `/` key produces `.` in Russian layout.

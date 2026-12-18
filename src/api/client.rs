@@ -7,6 +7,7 @@ use super::chats::{self, ChatsPage};
 use super::entity::{self, CommentsPage, EntityDetail};
 use super::feed::{self, FeedPage};
 use super::filters;
+use super::processes::{self, DealsPage, ProcessFilterItem, ProgramItem};
 use super::types::{EntityLink, NotificationFilter};
 use super::ApiError;
 use crate::url::EntityRef;
@@ -41,6 +42,12 @@ impl MegaplanClient {
             } else {
                 previous.filter_id.clone()
             },
+            process_program_id: previous.process_program_id.clone(),
+            process_filter_id: if previous.process_filter_id.is_empty() {
+                "all".into()
+            } else {
+                previous.process_filter_id.clone()
+            },
             feed_layout: previous.feed_layout,
             color_theme: previous.color_theme,
             refresh_interval: previous.refresh_interval,
@@ -59,6 +66,8 @@ impl MegaplanClient {
                 .refresh_token
                 .unwrap_or_else(|| cfg.refresh_token.clone()),
             filter_id: cfg.filter_id.clone(),
+            process_program_id: cfg.process_program_id.clone(),
+            process_filter_id: cfg.process_filter_id.clone(),
             feed_layout: cfg.feed_layout,
             color_theme: cfg.color_theme,
             refresh_interval: cfg.refresh_interval,
@@ -264,6 +273,93 @@ impl MegaplanClient {
             id: topic_id,
             subject: None,
         })
+    }
+
+    pub async fn programs(
+        &self,
+        cfg: &Config,
+    ) -> Result<(Vec<ProgramItem>, Option<Config>), ApiError> {
+        match processes::fetch_programs(&self.http, &cfg.host, &cfg.access_token).await {
+            Ok(list) => Ok((list, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let list = processes::fetch_programs(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                )
+                .await?;
+                Ok((list, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn process_filters(
+        &self,
+        cfg: &Config,
+        program_id: &str,
+    ) -> Result<(Vec<ProcessFilterItem>, Option<Config>), ApiError> {
+        match processes::fetch_process_filters(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            program_id,
+        )
+        .await
+        {
+            Ok(list) => Ok((list, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let list = processes::fetch_process_filters(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    program_id,
+                )
+                .await?;
+                Ok((list, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn deals(
+        &self,
+        cfg: &Config,
+        program_id: &str,
+        filter_id: &str,
+        limit: u32,
+        page_after: Option<&EntityLink>,
+    ) -> Result<(DealsPage, Option<Config>), ApiError> {
+        match processes::fetch_deals(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            program_id,
+            filter_id,
+            limit,
+            page_after,
+        )
+        .await
+        {
+            Ok(page) => Ok((page, None)),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                let page = processes::fetch_deals(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    program_id,
+                    filter_id,
+                    limit,
+                    page_after,
+                )
+                .await?;
+                Ok((page, Some(refreshed)))
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 

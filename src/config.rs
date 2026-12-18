@@ -97,6 +97,12 @@ pub struct Config {
     /// Id фильтра ленты (`all` / `unread` / `read` / пользовательский).
     #[serde(default = "default_filter_id")]
     pub filter_id: String,
+    /// Id схемы процессов (Program).
+    #[serde(default)]
+    pub process_program_id: String,
+    /// Локальный id фильтра процессов (`all` / …); полный id = `{program}/{filter}`.
+    #[serde(default = "default_process_filter_id")]
+    pub process_filter_id: String,
     #[serde(default)]
     pub feed_layout: FeedLayout,
     #[serde(default)]
@@ -112,6 +118,8 @@ impl Default for Config {
             access_token: String::new(),
             refresh_token: String::new(),
             filter_id: default_filter_id(),
+            process_program_id: String::new(),
+            process_filter_id: default_process_filter_id(),
             feed_layout: FeedLayout::Columns,
             color_theme: ColorTheme::Default,
             refresh_interval: RefreshInterval::Mins10,
@@ -120,6 +128,10 @@ impl Default for Config {
 }
 
 fn default_filter_id() -> String {
+    "all".into()
+}
+
+fn default_process_filter_id() -> String {
     "all".into()
 }
 
@@ -150,6 +162,9 @@ impl Config {
         let mut cfg: Self = toml::from_str(&text)?;
         if cfg.filter_id.is_empty() {
             cfg.filter_id = default_filter_id();
+        }
+        if cfg.process_filter_id.is_empty() {
+            cfg.process_filter_id = default_process_filter_id();
         }
         Ok(cfg)
     }
