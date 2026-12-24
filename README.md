@@ -113,7 +113,8 @@ refresh_interval = "mins_10"  # secs_30 | secs_60 | mins_2 | mins_5 | mins_10 | 
 | `j` / `k` или стрелки | Навигация |
 | `PageUp` / `PageDown` / `Ctrl+U` / `Ctrl+D` | Быстрый скролл |
 | `Home` / `End` | В начало / в конец |
-| `Enter` | Карточка чата (тред комментариев); у сотрудника — открыть/создать чат |
+| `Space` | Отметить выбранный чат прочитанным: сбросить `+N` и метку непрочитанного |
+| `Enter` | Открыть выбранный чат; у сотрудника — открыть/создать чат |
 | `o` | Открыть чат в браузере (`/discuss/chat/{id}/`) |
 | `/` | Поиск по чатам (группы + сотрудники) |
 | `t` | Цветовая схема |
@@ -121,6 +122,8 @@ refresh_interval = "mins_10"  # secs_30 | secs_60 | mins_2 | mins_5 | mins_10 | 
 | `Tab` | Перейти к процессам |
 | `L` | Выйти из аккаунта (с подтверждением) |
 | `q` / `Esc` | Выход из приложения |
+
+`Space` не открывает чат: как в меню Мегаплана, при непрочитанных комментариях вызывается `POST /api/v3/topic/{id}/comments/markAsRead`, иначе `POST /api/v3/topic/{id}/read`. В открытом чате сообщения идут по времени, курсор стоит на последних. `j`/`k` листают, вверх подгружает более ранние, `Esc` возвращает к списку.
 
 Автообновление чатов в первой версии нет — только ручной `r`.
 
@@ -188,6 +191,8 @@ refresh_interval = "mins_10"  # secs_30 | secs_60 | mins_2 | mins_5 | mins_10 | 
 - `GET /api/v3/notificationFilter` — список фильтров
 - `GET /api/v3/notification/activity` — лента (query — JSON-объект, как у фронта)
 - `GET /api/v3/topic/attachedFirst` — внутренние чаты (Topic)
+- `POST /api/v3/topic/{id}/comments/markAsRead` — прочитать комментарии чата
+- `POST /api/v3/topic/{id}/read` — снять метку непрочитанного у чата
 - `GET /api/v3/autocomplete` с `endpoint=/api/v3/chatListSearch` — поиск чатов и сотрудников
 - `GET /api/v3/program` — схемы процессов
 - `GET /api/v3/tradeFilter/{programId}` — фильтры процессов схемы

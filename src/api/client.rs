@@ -240,6 +240,38 @@ impl MegaplanClient {
         }
     }
 
+    pub async fn mark_chat_read(
+        &self,
+        cfg: &Config,
+        topic_id: &str,
+        unread_count: u64,
+    ) -> Result<Option<Config>, ApiError> {
+        match chats::mark_chat_read(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            topic_id,
+            unread_count,
+        )
+        .await
+        {
+            Ok(()) => Ok(None),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                chats::mark_chat_read(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    topic_id,
+                    unread_count,
+                )
+                .await?;
+                Ok(Some(refreshed))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     pub async fn start_chat(
         &self,
         cfg: &Config,

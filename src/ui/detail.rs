@@ -20,7 +20,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .split(frame.area());
 
     if app.detail_loading && app.detail.is_none() {
-        let block = title_block("Карточка · загрузка…", palette);
+        let loading_title = if app.detail_is_chat() {
+            "Чат · загрузка…"
+        } else {
+            "Карточка · загрузка…"
+        };
+        let block = title_block(loading_title, palette);
         frame.render_widget(block, chunks[0]);
         frame.render_widget(status_line(&app.status, palette), chunks[1]);
         return;
@@ -33,10 +38,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         return;
     };
 
-    let title = format!(
-        "{} #{} · {}",
-        detail.content_type, detail.id, detail.title
-    );
+    let chat = detail.content_type == "Topic";
+    let title = if chat {
+        format!("Чат · {}", detail.title)
+    } else {
+        format!(
+            "{} #{} · {}",
+            detail.content_type, detail.id, detail.title
+        )
+    };
     let block = title_block(&title, palette);
     let inner = block.inner(chunks[0]);
 
@@ -47,9 +57,27 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .saturating_sub(symbol_w + 1)
         .max(20) as usize;
 
-    let lines = build_lines(detail, text_width, palette);
+    let lines = if chat {
+        build_chat_lines(detail, text_width, palette)
+    } else {
+        build_lines(detail, text_width, palette)
+    };
     let line_count = lines.len() as u16;
     let view_h = inner.height;
+    if app.detail_prepend_scroll {
+        if app.detail_prepend_to_top {
+            app.detail_scroll = 0;
+        } else {
+            let added = line_count.saturating_sub(app.detail_line_count);
+            app.detail_scroll = app.detail_scroll.saturating_add(added);
+        }
+        app.detail_prepend_scroll = false;
+        app.detail_prepend_to_top = false;
+    }
+    if app.detail_stick_bottom {
+        app.detail_scroll = line_count.saturating_sub(1);
+        app.detail_stick_bottom = false;
+    }
     let counts_changed =
         app.detail_line_count != line_count || app.detail_view_height != view_h;
     app.detail_line_count = line_count;
@@ -99,6 +127,48 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     frame.render_widget(status_line(&app.status, palette), chunks[1]);
 }
 
+fn build_chat_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+
+    if detail.comments_has_more {
+        lines.push(Line::from(Span::styled(
+            "… более ранние сообщения — листайте вверх",
+            palette.text(palette.hint),
+        )));
+        lines.push(blank_line(palette));
+    } else if !detail.description.trim().is_empty() {
+        lines.push(Line::from(Span::styled(
+            "начало обсуждения",
+            palette.text(palette.meta_fg).add_modifier(Modifier::BOLD),
+        )));
+        for part in wrap_plain(&detail.description, width) {
+            lines.push(Line::from(Span::styled(
+                part,
+                palette.text(palette.content_fg),
+            )));
+        }
+        lines.push(blank_line(palette));
+    }
+
+    if detail.comments.is_empty() && !detail.comments_has_more {
+        if detail.description.trim().is_empty() {
+            lines.push(Line::from(Span::styled(
+                "Сообщений нет",
+                palette.text(palette.hint),
+            )));
+        }
+    } else {
+        for (i, c) in detail.comments.iter().enumerate() {
+            if i > 0 {
+                lines.push(separator(width, palette));
+            }
+            push_comment_lines(&mut lines, c, width, palette);
+        }
+    }
+
+    lines
+}
+
 fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
@@ -145,60 +215,7 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
             if i > 0 {
                 lines.push(separator(width, palette));
             }
-            let author = if c.author.is_empty() {
-                "—"
-            } else {
-                c.author.as_str()
-            };
-            let mut meta = format!("{} · {}", author, format_time(&c.time));
-            if c.likes_count > 0 {
-                meta.push_str(&format!(" · ♥ {}", c.likes_count));
-            }
-            if c.views_count > 0 {
-                meta.push_str(&format!(" · 👁 {}", c.views_count));
-            }
-            if c.attaches_count > 0 {
-                meta.push_str(&format!(" · 📎 {}", c.attaches_count));
-            }
-            lines.push(Line::from(Span::styled(
-                meta,
-                palette.text(palette.sender_fg).add_modifier(Modifier::BOLD),
-            )));
-            if c.text.trim().is_empty() && c.attaches_count == 0 {
-                lines.push(Line::from(Span::styled(
-                    "(пусто)",
-                    palette.text(palette.hint),
-                )));
-            } else if !c.text.trim().is_empty() {
-                for part in wrap_plain(&c.text, width) {
-                    lines.push(Line::from(Span::styled(
-                        part,
-                        palette.text(palette.content_fg),
-                    )));
-                }
-            }
-            if c.attaches_count > 0 {
-                if !c.attach_names.is_empty() {
-                    for name in &c.attach_names {
-                        lines.push(Line::from(Span::styled(
-                            format!("  📎 {name}"),
-                            palette.text(palette.meta_fg),
-                        )));
-                    }
-                    let extra = c.attaches_count.saturating_sub(c.attach_names.len() as u64);
-                    if extra > 0 {
-                        lines.push(Line::from(Span::styled(
-                            format!("  📎 …и ещё {extra}"),
-                            palette.text(palette.hint),
-                        )));
-                    }
-                } else {
-                    lines.push(Line::from(Span::styled(
-                        format!("  📎 вложений: {}", c.attaches_count),
-                        palette.text(palette.meta_fg),
-                    )));
-                }
-            }
+            push_comment_lines(&mut lines, c, width, palette);
         }
         if detail.comments_has_more {
             lines.push(blank_line(palette));
@@ -210,6 +227,68 @@ fn build_lines(detail: &EntityDetail, width: usize, palette: Palette) -> Vec<Lin
     }
 
     lines
+}
+
+fn push_comment_lines(
+    lines: &mut Vec<Line<'static>>,
+    c: &crate::api::entity::CommentItem,
+    width: usize,
+    palette: Palette,
+) {
+    let author = if c.author.is_empty() {
+        "—"
+    } else {
+        c.author.as_str()
+    };
+    let mut meta = format!("{} · {}", author, format_time(&c.time));
+    if c.likes_count > 0 {
+        meta.push_str(&format!(" · ♥ {}", c.likes_count));
+    }
+    if c.views_count > 0 {
+        meta.push_str(&format!(" · 👁 {}", c.views_count));
+    }
+    if c.attaches_count > 0 {
+        meta.push_str(&format!(" · 📎 {}", c.attaches_count));
+    }
+    lines.push(Line::from(Span::styled(
+        meta,
+        palette.text(palette.sender_fg).add_modifier(Modifier::BOLD),
+    )));
+    if c.text.trim().is_empty() && c.attaches_count == 0 {
+        lines.push(Line::from(Span::styled(
+            "(пусто)",
+            palette.text(palette.hint),
+        )));
+    } else if !c.text.trim().is_empty() {
+        for part in wrap_plain(&c.text, width) {
+            lines.push(Line::from(Span::styled(
+                part,
+                palette.text(palette.content_fg),
+            )));
+        }
+    }
+    if c.attaches_count > 0 {
+        if !c.attach_names.is_empty() {
+            for name in &c.attach_names {
+                lines.push(Line::from(Span::styled(
+                    format!("  📎 {name}"),
+                    palette.text(palette.meta_fg),
+                )));
+            }
+            let extra = c.attaches_count.saturating_sub(c.attach_names.len() as u64);
+            if extra > 0 {
+                lines.push(Line::from(Span::styled(
+                    format!("  📎 …и ещё {extra}"),
+                    palette.text(palette.hint),
+                )));
+            }
+        } else {
+            lines.push(Line::from(Span::styled(
+                format!("  📎 вложений: {}", c.attaches_count),
+                palette.text(palette.meta_fg),
+            )));
+        }
+    }
 }
 
 fn wrap_plain(text: &str, width: usize) -> Vec<String> {

@@ -221,6 +221,57 @@ pub async fn search_chats(
     fetch_chats_url(client, access_token, &url, true).await
 }
 
+/// Mark a topic read the same way the Megaplan chat menu does.
+/// Unread comments: `POST /api/v3/topic/{id}/comments/markAsRead`.
+/// Topic flag only: `POST /api/v3/topic/{id}/read`.
+pub async fn mark_chat_read(
+    client: &Client,
+    host: &str,
+    access_token: &str,
+    topic_id: &str,
+    unread_count: u64,
+) -> Result<(), ApiError> {
+    let host = normalize_host(host);
+    let url = if unread_count > 0 {
+        format!("{host}/api/v3/topic/{topic_id}/comments/markAsRead")
+    } else {
+        format!("{host}/api/v3/topic/{topic_id}/read")
+    };
+
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {access_token}"))
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body("{}")
+        .send()
+        .await?;
+
+    let status = resp.status();
+    let text = resp.text().await?;
+    if status.as_u16() == 401 {
+        return Err(ApiError::Unauthorized);
+    }
+    if !status.is_success() {
+        return Err(ApiError::Http {
+            status: status.as_u16(),
+            body: text,
+        });
+    }
+
+    let parsed: ApiResponse<Value> = serde_json::from_str(&text)?;
+    if parsed.meta.status == 401 {
+        return Err(ApiError::Unauthorized);
+    }
+    if parsed.meta.status >= 400 {
+        return Err(ApiError::Http {
+            status: parsed.meta.status as u16,
+            body: text,
+        });
+    }
+    Ok(())
+}
+
 /// Create or reopen a private chat with an employee; returns the Topic id.
 pub async fn start_chat_with_employee(
     client: &Client,

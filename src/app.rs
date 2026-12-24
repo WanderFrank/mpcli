@@ -96,6 +96,11 @@ pub enum Job {
         id: String,
         page_after: EntityLink,
     },
+    /// Mark the selected topic read without opening it.
+    MarkChatRead {
+        id: String,
+        unread_count: u64,
+    },
 }
 
 #[derive(Debug)]
@@ -169,6 +174,17 @@ pub enum JobResult {
         message: String,
         need_login: bool,
     },
+    ChatReadOk {
+        id: String,
+        refreshed: Option<Config>,
+    },
+    ChatReadErr {
+        id: String,
+        unread: bool,
+        unread_count: u64,
+        message: String,
+        need_login: bool,
+    },
 }
 
 pub struct App {
@@ -221,6 +237,8 @@ pub struct App {
     /// Applied server-side chat search (`querySearch` via /autocomplete).
     pub chat_search: String,
     pub chat_search_input: String,
+    /// Topic id whose mark-as-read request is in flight.
+    pub chat_reading_id: Option<String>,
 
     pub programs: Vec<ProgramItem>,
     pub scheme_picker_open: bool,
@@ -250,6 +268,12 @@ pub struct App {
     pub detail_view_height: u16,
     pub detail_loading: bool,
     pub detail_comments_loading: bool,
+    /// Open a chat on the latest messages.
+    pub detail_stick_bottom: bool,
+    /// Older chat messages were prepended; keep the cursor on the same lines.
+    pub detail_prepend_scroll: bool,
+    /// After prepending older chat messages, stay at the top.
+    pub detail_prepend_to_top: bool,
 }
 
 impl App {
@@ -303,6 +327,7 @@ impl App {
             chat_search_open: false,
             chat_search: String::new(),
             chat_search_input: String::new(),
+            chat_reading_id: None,
             programs: Vec::new(),
             scheme_picker_open: false,
             scheme_selected: 0,
@@ -324,7 +349,17 @@ impl App {
             detail_view_height: 0,
             detail_loading: false,
             detail_comments_loading: false,
+            detail_stick_bottom: false,
+            detail_prepend_scroll: false,
+            detail_prepend_to_top: false,
         }
+    }
+
+    pub fn detail_is_chat(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|d| d.content_type == "Topic")
+            || (self.detail_loading && self.detail_return == DetailReturn::Chats)
     }
 
     pub fn palette(&self) -> crate::theme::Palette {
@@ -580,6 +615,7 @@ impl App {
             }
             KeyCode::Char('r') => self.refresh_chats_job(),
             KeyCode::Enter => self.open_selected_chat(),
+            KeyCode::Char(' ') => self.mark_selected_chat_read(),
             KeyCode::Char('o') => {
                 self.open_selected_chat_in_browser();
                 None
@@ -757,6 +793,34 @@ impl App {
         self.begin_detail(DetailReturn::Feed, entity)
     }
 
+    fn mark_selected_chat_read(&mut self) -> Option<Job> {
+        let Some(item) = self.chat_items.get(self.chat_selected) else {
+            self.status = "Нет выбранного чата".into();
+            return None;
+        };
+        if !item.is_topic() {
+            self.status = "Сначала откройте чат с сотрудником · Enter".into();
+            return None;
+        }
+        if self.chat_reading_id.is_some() {
+            return None;
+        }
+        if !item.unread && item.unread_count == 0 {
+            self.status = format!("«{}» уже прочитан", item.title);
+            return None;
+        }
+        let id = item.id.clone();
+        let title = item.title.clone();
+        let unread_count = item.unread_count;
+        if let Some(chat) = self.chat_items.get_mut(self.chat_selected) {
+            chat.unread = false;
+            chat.unread_count = 0;
+        }
+        self.chat_reading_id = Some(id.clone());
+        self.status = format!("Прочтение «{title}»…");
+        Some(Job::MarkChatRead { id, unread_count })
+    }
+
     fn open_selected_chat(&mut self) -> Option<Job> {
         let Some(item) = self.chat_items.get(self.chat_selected) else {
             self.status = "Нет выбранного чата".into();
@@ -771,6 +835,9 @@ impl App {
             self.detail_view_height = 0;
             self.detail_loading = true;
             self.detail_comments_loading = false;
+            self.detail_stick_bottom = false;
+            self.detail_prepend_scroll = false;
+            self.detail_prepend_to_top = false;
             self.screen = Screen::Detail;
             self.status = format!("Открытие чата с {}…", item.title);
             return Some(Job::StartChat { employee_id });
@@ -792,8 +859,21 @@ impl App {
         self.detail_view_height = 0;
         self.detail_loading = true;
         self.detail_comments_loading = false;
+        self.detail_stick_bottom = false;
+        self.detail_prepend_scroll = false;
+        self.detail_prepend_to_top = false;
         self.screen = Screen::Detail;
-        self.status = format!("Загрузка {} #{}…", entity.content_type, entity.id);
+        self.status = if entity.content_type == "Topic" {
+            let title = self
+                .chat_items
+                .iter()
+                .find(|c| c.id == entity.id)
+                .map(|c| c.title.as_str())
+                .unwrap_or(entity.id.as_str());
+            format!("Загрузка чата «{title}»…")
+        } else {
+            format!("Загрузка {} #{}…", entity.content_type, entity.id)
+        };
         Some(Job::LoadEntity { entity })
     }
 
@@ -879,6 +959,9 @@ impl App {
                 self.detail = None;
                 self.detail_loading = false;
                 self.detail_comments_loading = false;
+                self.detail_stick_bottom = false;
+                self.detail_prepend_scroll = false;
+                self.detail_prepend_to_top = false;
                 self.detail_scroll = 0;
                 self.detail_line_count = 0;
                 self.detail_view_height = 0;
@@ -912,7 +995,7 @@ impl App {
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.move_detail_cursor(-1);
-                None
+                self.maybe_load_more_comments()
             }
             KeyCode::PageDown => {
                 let step = self.detail_page_step() as i32;
@@ -922,7 +1005,7 @@ impl App {
             KeyCode::PageUp => {
                 let step = self.detail_page_step() as i32;
                 self.move_detail_cursor(-step);
-                None
+                self.maybe_load_more_comments()
             }
             KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 let step = self.detail_page_step() as i32;
@@ -932,12 +1015,12 @@ impl App {
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 let step = self.detail_page_step() as i32;
                 self.move_detail_cursor(-step);
-                None
+                self.maybe_load_more_comments()
             }
             KeyCode::Home => {
                 self.detail_scroll = 0;
                 self.update_detail_status();
-                None
+                self.maybe_load_more_comments()
             }
             KeyCode::End => {
                 self.detail_scroll = self.detail_max_cursor();
@@ -953,23 +1036,34 @@ impl App {
         if !detail.comments_has_more || self.detail_comments_loading || self.detail_loading {
             return None;
         }
-        let near_end = self.detail_scroll as u32 + self.detail_view_height as u32 + 3
-            >= self.detail_line_count as u32;
-        if !near_end {
+        let chat = detail.content_type == "Topic";
+        let near_edge = if chat {
+            self.detail_scroll <= 3
+        } else {
+            self.detail_scroll as u32 + self.detail_view_height as u32 + 3
+                >= self.detail_line_count as u32
+        };
+        if !near_edge {
             return None;
         }
-        let last = detail.comments.last()?;
+        let anchor = if chat {
+            detail.comments.first()?
+        } else {
+            detail.comments.last()?
+        };
         let page_after = EntityLink {
             content_type: "Comment".into(),
-            id: last.id.clone(),
+            id: anchor.id.clone(),
         };
         let content_type = detail.content_type.clone();
         let id = detail.id.clone();
         self.detail_comments_loading = true;
-        self.status = format!(
-            "{} · догрузка комментариев…",
-            detail.title
-        );
+        self.detail_prepend_to_top = chat && self.detail_scroll <= 3;
+        self.status = if chat {
+            format!("{} · догрузка сообщений…", detail.title)
+        } else {
+            format!("{} · догрузка комментариев…", detail.title)
+        };
         Some(Job::LoadMoreComments {
             content_type,
             id,
@@ -998,9 +1092,12 @@ impl App {
         };
         let total = self.detail_line_count.max(1);
         let line = (self.detail_scroll + 1).min(total);
+        let chat = detail.content_type == "Topic";
         let more = if detail.comments_has_more {
             if self.detail_comments_loading {
-                " · +комм…"
+                if chat { " · раньше…" } else { " · +комм…" }
+            } else if chat {
+                " · раньше ↑"
             } else {
                 " · +комм ↓"
             }
@@ -1012,8 +1109,9 @@ impl App {
             DetailReturn::Chats => "чаты",
             DetailReturn::Processes => "процессы",
         };
+        let unit = if chat { "сообщ." } else { "комм." };
         self.status = format!(
-            "{} · {} комм.{more} · строка {line}/{total} · j/k курсор · o браузер · Esc {back}",
+            "{} · {} {unit}{more} · строка {line}/{total} · j/k курсор · o браузер · Esc {back}",
             detail.title,
             detail.comments.len()
         );
@@ -1757,7 +1855,7 @@ impl App {
             format!(" · поиск «{}»", self.chat_search)
         };
         self.status = format!(
-            "чаты · {count}{more}{search} · / поиск · Enter · o · Tab процессы · r · L · q"
+            "чаты · {count}{more}{search} · / поиск · Space прочитать · Enter открыть · o · Tab процессы · r · L · q"
         );
     }
 
@@ -1830,6 +1928,7 @@ impl App {
                 self.chat_search_open = false;
                 self.chat_search.clear();
                 self.chat_search_input.clear();
+                self.chat_reading_id = None;
                 self.clear_processes_state();
                 self.detail_return = DetailReturn::Feed;
                 self.filters_loading = true;
@@ -2050,6 +2149,39 @@ impl App {
                 }
                 None
             }
+            JobResult::ChatReadOk { id, refreshed } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.chat_reading_id = None;
+                if let Some(chat) = self.chat_items.iter_mut().find(|c| c.id == id) {
+                    chat.unread = false;
+                    chat.unread_count = 0;
+                }
+                if self.screen == Screen::Chats {
+                    self.update_chats_status_bar();
+                }
+                None
+            }
+            JobResult::ChatReadErr {
+                id,
+                unread,
+                unread_count,
+                message,
+                need_login,
+            } => {
+                self.chat_reading_id = None;
+                if let Some(chat) = self.chat_items.iter_mut().find(|c| c.id == id) {
+                    chat.unread = unread;
+                    chat.unread_count = unread_count;
+                }
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                }
+                None
+            }
             JobResult::ProgramsOk {
                 programs,
                 refreshed,
@@ -2245,6 +2377,15 @@ impl App {
                 self.detail_comments_loading = false;
                 self.detail_scroll = 0;
                 self.detail_line_count = 0;
+                self.detail_prepend_scroll = false;
+                self.detail_prepend_to_top = false;
+                let mut detail = detail;
+                if detail.content_type == "Topic" {
+                    detail.comments.reverse();
+                    self.detail_stick_bottom = true;
+                } else {
+                    self.detail_stick_bottom = false;
+                }
                 self.detail = Some(detail);
                 self.screen = Screen::Detail;
                 self.update_detail_status();
@@ -2256,6 +2397,9 @@ impl App {
             } => {
                 self.detail_loading = false;
                 self.detail_comments_loading = false;
+                self.detail_stick_bottom = false;
+                self.detail_prepend_scroll = false;
+                self.detail_prepend_to_top = false;
                 self.status = message.clone();
                 if need_login {
                     self.force_relogin(message);
@@ -2287,9 +2431,21 @@ impl App {
                 if let Some(detail) = self.detail.as_mut() {
                     let existing: std::collections::HashSet<_> =
                         detail.comments.iter().map(|c| c.id.clone()).collect();
-                    for c in page.items {
-                        if !existing.contains(&c.id) {
-                            detail.comments.push(c);
+                    if detail.content_type == "Topic" {
+                        let mut older: Vec<_> = page
+                            .items
+                            .into_iter()
+                            .filter(|c| !existing.contains(&c.id))
+                            .collect();
+                        older.reverse();
+                        older.append(&mut detail.comments);
+                        detail.comments = older;
+                        self.detail_prepend_scroll = true;
+                    } else {
+                        for c in page.items {
+                            if !existing.contains(&c.id) {
+                                detail.comments.push(c);
+                            }
                         }
                     }
                     detail.comments_has_more = page.has_more;
@@ -2302,6 +2458,7 @@ impl App {
                 need_login,
             } => {
                 self.detail_comments_loading = false;
+                self.detail_prepend_to_top = false;
                 self.status = message.clone();
                 if need_login {
                     self.force_relogin(message);
@@ -2350,6 +2507,7 @@ impl App {
         self.chat_search_open = false;
         self.chat_search.clear();
         self.chat_search_input.clear();
+        self.chat_reading_id = None;
         self.clear_processes_state();
         self.detail = None;
         self.detail_return = DetailReturn::Feed;
@@ -2569,6 +2727,25 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                 need_login: false,
             },
         },
+        Job::MarkChatRead { id, unread_count } => {
+            match client.mark_chat_read(cfg, &id, unread_count).await {
+                Ok(refreshed) => JobResult::ChatReadOk { id, refreshed },
+                Err(ApiError::Unauthorized) => JobResult::ChatReadErr {
+                    id,
+                    unread: true,
+                    unread_count,
+                    message: "Сессия истекла — войдите снова".into(),
+                    need_login: true,
+                },
+                Err(e) => JobResult::ChatReadErr {
+                    id,
+                    unread: true,
+                    unread_count,
+                    message: format_err(e),
+                    need_login: false,
+                },
+            }
+        }
         Job::LoadMoreComments {
             content_type,
             id,
