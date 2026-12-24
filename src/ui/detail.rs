@@ -40,7 +40,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let chat = detail.content_type == "Topic";
     let title = if chat {
-        format!("Чат · {}", detail.title)
+        if detail.subscribed {
+            format!("Чат · {}", detail.title)
+        } else {
+            format!("Чат · {} · 🔕", detail.title)
+        }
     } else {
         format!(
             "{} #{} · {}",

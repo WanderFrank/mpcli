@@ -96,6 +96,9 @@ fn chat_lines(
     if chat.unread_count > 0 {
         meta_extra.push_str(&format!(" · +{}", chat.unread_count));
     }
+    if chat.is_topic() && !chat.subscribed {
+        meta_extra.push_str(" · 🔕");
+    }
 
     let mut lines = Vec::new();
     lines.push(Line::from(vec![Span::styled(

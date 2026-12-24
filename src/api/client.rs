@@ -272,6 +272,38 @@ impl MegaplanClient {
         }
     }
 
+    pub async fn set_topic_subscribed(
+        &self,
+        cfg: &Config,
+        topic_id: &str,
+        subscribed: bool,
+    ) -> Result<Option<Config>, ApiError> {
+        match chats::set_topic_subscribed(
+            &self.http,
+            &cfg.host,
+            &cfg.access_token,
+            topic_id,
+            subscribed,
+        )
+        .await
+        {
+            Ok(()) => Ok(None),
+            Err(ApiError::Unauthorized) => {
+                let refreshed = self.refresh_config(cfg).await?;
+                chats::set_topic_subscribed(
+                    &self.http,
+                    &refreshed.host,
+                    &refreshed.access_token,
+                    topic_id,
+                    subscribed,
+                )
+                .await?;
+                Ok(Some(refreshed))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     pub async fn start_chat(
         &self,
         cfg: &Config,

@@ -25,6 +25,9 @@ pub struct ChatItem {
     /// Pinned for everyone (`isAttachedForever` / active `attachedTill`).
     pub pinned_for_all: bool,
     pub is_private: bool,
+    /// Megaplan Topic notifications. `false` means the chat is muted.
+    /// Missing values default to on so a list is not drawn as muted.
+    pub subscribed: bool,
 }
 
 impl ChatItem {
@@ -91,6 +94,7 @@ fn topic_list_fields() -> Value {
         "isAttached",
         "isAttachedForever",
         "attachedTill",
+        "subscribed",
         "timeCreated",
         {
             "lastComment": [
@@ -118,6 +122,7 @@ fn chat_search_fields() -> Value {
         "isUnread",
         "unreadCommentsCount",
         "isAttached",
+        "subscribed",
         "timeCreated"
     ])
 }
@@ -244,6 +249,56 @@ pub async fn mark_chat_read(
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
         .body("{}")
+        .send()
+        .await?;
+
+    let status = resp.status();
+    let text = resp.text().await?;
+    if status.as_u16() == 401 {
+        return Err(ApiError::Unauthorized);
+    }
+    if !status.is_success() {
+        return Err(ApiError::Http {
+            status: status.as_u16(),
+            body: text,
+        });
+    }
+
+    let parsed: ApiResponse<Value> = serde_json::from_str(&text)?;
+    if parsed.meta.status == 401 {
+        return Err(ApiError::Unauthorized);
+    }
+    if parsed.meta.status >= 400 {
+        return Err(ApiError::Http {
+            status: parsed.meta.status as u16,
+            body: text,
+        });
+    }
+    Ok(())
+}
+
+/// Turn Topic notifications on or off the same way the Megaplan chat menu does.
+/// `POST /api/v3/topic` with `{contentType:"Topic", id, subscribed}`.
+pub async fn set_topic_subscribed(
+    client: &Client,
+    host: &str,
+    access_token: &str,
+    topic_id: &str,
+    subscribed: bool,
+) -> Result<(), ApiError> {
+    let url = format!("{}/api/v3/topic", normalize_host(host));
+    let body = json!({
+        "contentType": "Topic",
+        "id": topic_id,
+        "subscribed": subscribed,
+    });
+
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {access_token}"))
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .json(&body)
         .send()
         .await?;
 
@@ -464,6 +519,10 @@ fn parse_topic(value: Value) -> Option<ChatItem> {
             .get("isPrivate")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        subscribed: value
+            .get("subscribed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
     })
 }
 
@@ -495,6 +554,7 @@ fn parse_employee(value: Value) -> Option<ChatItem> {
         is_attached: false,
         pinned_for_all: false,
         is_private: true,
+        subscribed: true,
     })
 }
 

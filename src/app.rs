@@ -101,6 +101,11 @@ pub enum Job {
         id: String,
         unread_count: u64,
     },
+    /// Set Topic notifications (`subscribed`) on or off.
+    SetTopicSubscribed {
+        id: String,
+        subscribed: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -185,6 +190,18 @@ pub enum JobResult {
         message: String,
         need_login: bool,
     },
+    TopicSubscribedOk {
+        id: String,
+        subscribed: bool,
+        refreshed: Option<Config>,
+    },
+    TopicSubscribedErr {
+        id: String,
+        /// Value to restore after a failed toggle.
+        subscribed: bool,
+        message: String,
+        need_login: bool,
+    },
 }
 
 pub struct App {
@@ -239,6 +256,8 @@ pub struct App {
     pub chat_search_input: String,
     /// Topic id whose mark-as-read request is in flight.
     pub chat_reading_id: Option<String>,
+    /// Topic id whose notification toggle is in flight.
+    pub chat_subscribing_id: Option<String>,
 
     pub programs: Vec<ProgramItem>,
     pub scheme_picker_open: bool,
@@ -328,6 +347,7 @@ impl App {
             chat_search: String::new(),
             chat_search_input: String::new(),
             chat_reading_id: None,
+            chat_subscribing_id: None,
             programs: Vec::new(),
             scheme_picker_open: false,
             scheme_selected: 0,
@@ -616,6 +636,7 @@ impl App {
             KeyCode::Char('r') => self.refresh_chats_job(),
             KeyCode::Enter => self.open_selected_chat(),
             KeyCode::Char(' ') => self.mark_selected_chat_read(),
+            KeyCode::Char('n') => self.toggle_selected_chat_notifications(),
             KeyCode::Char('o') => {
                 self.open_selected_chat_in_browser();
                 None
@@ -821,6 +842,59 @@ impl App {
         Some(Job::MarkChatRead { id, unread_count })
     }
 
+    fn toggle_selected_chat_notifications(&mut self) -> Option<Job> {
+        let Some(item) = self.chat_items.get(self.chat_selected) else {
+            self.status = "Нет выбранного чата".into();
+            return None;
+        };
+        if !item.is_topic() {
+            self.status = "Сначала откройте чат с сотрудником · Enter".into();
+            return None;
+        }
+        let id = item.id.clone();
+        let title = item.title.clone();
+        let subscribed = !item.subscribed;
+        self.begin_topic_subscribe(id, title, subscribed)
+    }
+
+    fn toggle_open_chat_notifications(&mut self) -> Option<Job> {
+        let Some(detail) = self.detail.as_ref() else {
+            return None;
+        };
+        if detail.content_type != "Topic" {
+            return None;
+        }
+        let id = detail.id.clone();
+        let title = detail.title.clone();
+        let subscribed = !detail.subscribed;
+        self.begin_topic_subscribe(id, title, subscribed)
+    }
+
+    fn begin_topic_subscribe(&mut self, id: String, title: String, subscribed: bool) -> Option<Job> {
+        if self.chat_subscribing_id.is_some() {
+            return None;
+        }
+        self.set_topic_subscribed_local(&id, subscribed);
+        self.chat_subscribing_id = Some(id.clone());
+        self.status = if subscribed {
+            format!("Включение уведомлений «{title}»…")
+        } else {
+            format!("Отключение уведомлений «{title}»…")
+        };
+        Some(Job::SetTopicSubscribed { id, subscribed })
+    }
+
+    fn set_topic_subscribed_local(&mut self, id: &str, subscribed: bool) {
+        if let Some(chat) = self.chat_items.iter_mut().find(|c| c.id == id && c.is_topic()) {
+            chat.subscribed = subscribed;
+        }
+        if let Some(detail) = self.detail.as_mut() {
+            if detail.content_type == "Topic" && detail.id == id {
+                detail.subscribed = subscribed;
+            }
+        }
+    }
+
     fn open_selected_chat(&mut self) -> Option<Job> {
         let Some(item) = self.chat_items.get(self.chat_selected) else {
             self.status = "Нет выбранного чата".into();
@@ -989,6 +1063,7 @@ impl App {
                 self.open_theme_picker();
                 None
             }
+            KeyCode::Char('n') => self.toggle_open_chat_notifications(),
             KeyCode::Down | KeyCode::Char('j') => {
                 self.move_detail_cursor(1);
                 self.maybe_load_more_comments()
@@ -1110,8 +1185,9 @@ impl App {
             DetailReturn::Processes => "процессы",
         };
         let unit = if chat { "сообщ." } else { "комм." };
+        let notify = if chat { " · n уведомления" } else { "" };
         self.status = format!(
-            "{} · {} {unit}{more} · строка {line}/{total} · j/k курсор · o браузер · Esc {back}",
+            "{} · {} {unit}{more} · строка {line}/{total} · j/k курсор{notify} · o браузер · Esc {back}",
             detail.title,
             detail.comments.len()
         );
@@ -1855,7 +1931,7 @@ impl App {
             format!(" · поиск «{}»", self.chat_search)
         };
         self.status = format!(
-            "чаты · {count}{more}{search} · / поиск · Space прочитать · Enter открыть · o · Tab процессы · r · L · q"
+            "чаты · {count}{more}{search} · / поиск · Space прочитать · Enter открыть · n уведомления · o · Tab процессы · r · L · q"
         );
     }
 
@@ -1929,6 +2005,7 @@ impl App {
                 self.chat_search.clear();
                 self.chat_search_input.clear();
                 self.chat_reading_id = None;
+                self.chat_subscribing_id = None;
                 self.clear_processes_state();
                 self.detail_return = DetailReturn::Feed;
                 self.filters_loading = true;
@@ -2182,6 +2259,38 @@ impl App {
                 }
                 None
             }
+            JobResult::TopicSubscribedOk {
+                id,
+                subscribed,
+                refreshed,
+            } => {
+                if let Some(cfg) = refreshed {
+                    self.config = cfg;
+                    let _ = self.config.save();
+                }
+                self.chat_subscribing_id = None;
+                self.set_topic_subscribed_local(&id, subscribed);
+                if self.screen == Screen::Chats {
+                    self.update_chats_status_bar();
+                } else if self.screen == Screen::Detail {
+                    self.update_detail_status();
+                }
+                None
+            }
+            JobResult::TopicSubscribedErr {
+                id,
+                subscribed,
+                message,
+                need_login,
+            } => {
+                self.chat_subscribing_id = None;
+                self.set_topic_subscribed_local(&id, subscribed);
+                self.status = message.clone();
+                if need_login {
+                    self.force_relogin(message);
+                }
+                None
+            }
             JobResult::ProgramsOk {
                 programs,
                 refreshed,
@@ -2383,6 +2492,13 @@ impl App {
                 if detail.content_type == "Topic" {
                     detail.comments.reverse();
                     self.detail_stick_bottom = true;
+                    if let Some(chat) = self
+                        .chat_items
+                        .iter_mut()
+                        .find(|c| c.is_topic() && c.id == detail.id)
+                    {
+                        chat.subscribed = detail.subscribed;
+                    }
                 } else {
                     self.detail_stick_bottom = false;
                 }
@@ -2508,6 +2624,7 @@ impl App {
         self.chat_search.clear();
         self.chat_search_input.clear();
         self.chat_reading_id = None;
+        self.chat_subscribing_id = None;
         self.clear_processes_state();
         self.detail = None;
         self.detail_return = DetailReturn::Feed;
@@ -2741,6 +2858,27 @@ pub async fn run_job(client: &MegaplanClient, cfg: &Config, job: Job) -> JobResu
                     id,
                     unread: true,
                     unread_count,
+                    message: format_err(e),
+                    need_login: false,
+                },
+            }
+        }
+        Job::SetTopicSubscribed { id, subscribed } => {
+            match client.set_topic_subscribed(cfg, &id, subscribed).await {
+                Ok(refreshed) => JobResult::TopicSubscribedOk {
+                    id,
+                    subscribed,
+                    refreshed,
+                },
+                Err(ApiError::Unauthorized) => JobResult::TopicSubscribedErr {
+                    id,
+                    subscribed: !subscribed,
+                    message: "Сессия истекла — войдите снова".into(),
+                    need_login: true,
+                },
+                Err(e) => JobResult::TopicSubscribedErr {
+                    id,
+                    subscribed: !subscribed,
                     message: format_err(e),
                     need_login: false,
                 },

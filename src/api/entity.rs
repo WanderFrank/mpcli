@@ -19,6 +19,8 @@ pub struct EntityDetail {
     pub description: String,
     pub comments: Vec<CommentItem>,
     pub comments_has_more: bool,
+    /// Topic notifications. Non-topics stay `true`. Missing Topic values default to on.
+    pub subscribed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -288,6 +290,14 @@ fn detail_from_value(
         description: extract_description(value),
         comments: comments.items,
         comments_has_more: comments.has_more,
+        subscribed: if content_type == "Topic" {
+            value
+                .get("subscribed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true)
+        } else {
+            true
+        },
     }
 }
 
